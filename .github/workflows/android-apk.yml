@@ -1,0 +1,88 @@
+name: Android APK Olustur
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'index.html'
+      - 'package.json'
+      - 'capacitor.config.ts'
+      - 'vite.config.js'
+      - 'src/**'
+      - 'data/**'
+      - 'icons/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-build
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu cek
+        uses: actions/checkout@v4
+
+      - name: Node.js 20 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Java 17 (Temurin) kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Bagimliliklari yukle
+        run: npm install
+
+      - name: 10.000 soruyu dogrula
+        run: npm run validate:questions
+
+      - name: Web uygulamasini derle
+        run: npm run build
+
+      - name: Android projesini olustur ve senkronize et
+        run: |
+          CI=true npx cap add android
+          npx cap sync android
+
+      - name: Mikrofon iznini AndroidManifest.xml icine ekle
+        run: |
+          node -e "const fs=require('fs');const p='android/app/src/main/AndroidManifest.xml';let s=fs.readFileSync(p,'utf8');if(!s.includes('RECORD_AUDIO')){s=s.replace('</manifest>','    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n</manifest>');fs.writeFileSync(p,s);}"
+
+      - name: Android APK derle (assembleDebug)
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: APK dosyasini hazirla
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/turkce-ogreniyorum.apk
+          ls -lh release-apk/turkce-ogreniyorum.apk
+
+      - name: GitHub Actions Artifact olarak yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: turkce-ogreniyorum-android-apk
+          path: release-apk/turkce-ogreniyorum.apk
+
+      - name: GitHub Release olarak yayinla (tek tikla indirme linki)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="android-latest"
+          gh release delete "$TAG" --yes || true
+          git push origin ":refs/tags/$TAG" || true
+          gh release create "$TAG" release-apk/turkce-ogreniyorum.apk \
+            --title "Türkçe Öğreniyorum Android APK (Güncel)" \
+            --notes "Türkçe Öğreniyorum A1–B2 (10.000 soru + Konuşma Akademisi) otomatik Android APK derlemesi."
