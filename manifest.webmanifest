@@ -1,0 +1,30 @@
+{
+  "name": "TÜRKÇE ÖĞRENİYORUM",
+  "short_name": "Türkçe Öğren",
+  "description": "A1-B2 seviyelerinde 10.000 soruluk kapsamlı Türkçe öğrenme, konuşma akademisi, dinleme, okuma ve yazma platformu.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "./icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
