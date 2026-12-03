@@ -26,7 +26,7 @@ export function renderTopbarHtml() {
       <div class="topbar">
         <div class="brand-wrap">
           <div class="brand-logo" aria-hidden="true">TÖ</div>
-          <div>
+          <div style="min-width:0;">
             <p class="brand-title">Türkçe Öğreniyorum</p>
             <p class="brand-sub">A1–B2 Türkçe Öğrenme Platformu</p>
           </div>
@@ -37,27 +37,11 @@ export function renderTopbarHtml() {
             type="button"
             class="profile-trigger ${appState.route === 'profile' ? 'active' : ''}"
             data-profile-action="open-profile"
-            aria-label="Profilim sayfasını aç"
+            aria-label="Profilim ve çıkış sayfasını aç"
+            title="Profilim ve Hesap Ayarları"
           >
             ${renderAvatarHtml(user)}
-            <span class="profile-name-text">${escapeHtml(fullName || 'Profilim')}</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-sm btn-outline"
-            data-profile-action="open-profile"
-          >
-            Profilim
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-sm btn-danger-outline"
-            data-profile-action="logout"
-            aria-label="Hesaptan çıkış yap"
-          >
-            Çıkış
+            <span class="profile-name-text">${escapeHtml(fullName || 'Hesabım')}</span>
           </button>
         </div>
       </div>
@@ -69,7 +53,7 @@ export function renderTopbarHtml() {
             ${paused ? '⏸️' : '⏱️'} ${daily.todayMinutes}/${daily.goalMinutes} dk (%${daily.completionPct})
           </span>
           <span class="badge badge-primary">Seviye: ${escapeHtml(currentLvl)}</span>
-          <span class="badge">${assessment.totalSolved} Soru · ${assessment.speakingDone} Konuşma</span>
+          <span class="badge top-solved-badge">${assessment.totalSolved} Soru · ${assessment.speakingDone} Konuşma</span>
         </div>
 
         <div class="top-progress-right">
@@ -136,7 +120,7 @@ export function renderMobileNavHtml() {
           class="mobile-nav-btn ${appState.route === item.id ? 'active' : ''}"
           data-nav="${item.id}"
         >
-          <span aria-hidden="true" style="font-size:1.05rem;">${item.icon}</span>
+          <span aria-hidden="true" style="font-size:1rem;">${item.icon}</span>
           <span>${item.label}</span>
         </button>
       `).join('')}
