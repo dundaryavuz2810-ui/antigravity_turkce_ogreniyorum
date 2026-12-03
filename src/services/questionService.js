@@ -18,9 +18,42 @@ export function normalizeTr(text) {
     .replace(/\s+/g, ' ');
 }
 
+export function formatCorrectAnswer(q) {
+  if (!q) return '';
+  if (q.type === 'matching' && q.correctAnswer && typeof q.correctAnswer === 'object') {
+    return Object.entries(q.correctAnswer)
+      .map(([k, v]) => `${k} → ${v}`)
+      .join(' · ');
+  }
+  if (Array.isArray(q.correctAnswer)) {
+    return q.correctAnswer.join(' / ');
+  }
+  return String(q.correctAnswer ?? '');
+}
+
+export function formatUserAnswer(q, userAnswer) {
+  if (userAnswer === null || userAnswer === undefined || userAnswer === '') return 'Boş bırakıldı';
+  if (q?.type === 'matching' && typeof userAnswer === 'object') {
+    return Object.entries(userAnswer)
+      .map(([k, v]) => `${k} → ${v || '—'}`)
+      .join(' · ');
+  }
+  if (Array.isArray(userAnswer)) return userAnswer.join(' ');
+  return String(userAnswer);
+}
+
 export function checkQuestionAnswer(q, userAnswer) {
   if (!q) return false;
-  if (userAnswer === null || userAnswer === undefined) return false;
+  if (userAnswer === null || userAnswer === undefined || userAnswer === '') return false;
+
+  if (q.type === 'matching') {
+    if (!q.correctAnswer || typeof q.correctAnswer !== 'object' || typeof userAnswer !== 'object') {
+      return false;
+    }
+    const entries = Object.entries(q.correctAnswer);
+    if (entries.length === 0) return false;
+    return entries.every(([k, expectedVal]) => normalizeTr(userAnswer[k]) === normalizeTr(expectedVal));
+  }
 
   if (q.type === 'ordering') {
     const expected = normalizeTr(Array.isArray(q.correctAnswer) ? q.correctAnswer.join(' ') : q.correctAnswer);
@@ -70,15 +103,12 @@ export async function loadAllQuestionBanks(force = false) {
             issues.push(`${lvl} indeks ${i}: eksik zorunlu alan`);
             continue;
           }
-          if (seenIds.has(q.id)) {
-            duplicateCount++;
-          }
+          if (seenIds.has(q.id)) duplicateCount++;
           seenIds.add(q.id);
 
-          const cKey = `${q.level}|${q.type}|${q.prompt}|${q.subPrompt || ''}|${q.correctAnswer}`;
-          if (seenContent.has(cKey)) {
-            duplicateCount++;
-          }
+          const ansStr = typeof q.correctAnswer === 'object' ? JSON.stringify(q.correctAnswer) : q.correctAnswer;
+          const cKey = `${q.level}|${q.type}|${q.prompt}|${q.subPrompt || ''}|${ansStr}`;
+          if (seenContent.has(cKey)) duplicateCount++;
           seenContent.add(cKey);
 
           if (q.type !== 'ordering' && q.type !== 'matching' && q.type !== 'short_answer' && Array.isArray(q.options) && q.options.length > 0) {
@@ -158,7 +188,6 @@ export function buildExamSessionQuestions({
   if (mode === 'wrong_review') {
     pool = getQuestionsByLevel('ALL').filter((q) => wrongSet.has(q.id));
   } else if (mode === 'placement') {
-    // Genel Seviye Belirleme: A1 (%15), A2 (%20), B1 (%30), B2 (%35) dengeli seçki
     const nA1 = Math.max(2, Math.round(count * 0.15));
     const nA2 = Math.max(2, Math.round(count * 0.2));
     const nB1 = Math.max(3, Math.round(count * 0.3));

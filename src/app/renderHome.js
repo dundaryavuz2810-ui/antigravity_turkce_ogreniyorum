@@ -19,7 +19,6 @@ export function renderHome(onAction) {
   const days = getLast7Days();
   const maxDayMin = Math.max(60, ...days.map((d) => Number(progress?.weeklyMinutes?.[d.key] || 0)));
   const currentLvl = progress?.currentLevel || 'B1';
-  const totalQ = appState.bankStatus?.report?.total || 0;
 
   return `
     ${appState.legacyData ? `
@@ -122,7 +121,6 @@ export function renderHome(onAction) {
         <div style="margin-top:0.9rem; padding:0.7rem 0.85rem; border-radius:10px; background:var(--surface-muted); border:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; gap:0.65rem; flex-wrap:wrap;">
           <div>
             <strong style="font-size:0.9rem;">📝 Sınava Başla</strong>
-            <div class="muted" style="font-size:0.78rem;">${totalQ.toLocaleString('tr-TR')} soruluk doğrulanmış havuz (B1–B2 ağırlıklı)</div>
           </div>
           <div style="display:flex; gap:0.4rem;">
             <button type="button" class="btn btn-sm btn-accent" data-quick-exam="B1">B1 Test</button>
@@ -157,9 +155,9 @@ export function renderHome(onAction) {
           <strong style="font-size:0.88rem;">Önerilen Odak Alanı</strong>
           ${assessment.weakTopics.length > 0 ? `
             <p class="muted" style="margin:0.25rem 0 0.5rem;">
-              En çok hata yapılan konu: <strong>${escapeHtml(assessment.weakTopics[0].category)}</strong> (${assessment.weakTopics[0].errorCount} soru).
+              En çok hata yapılan konu: <strong>${escapeHtml(assessment.weakTopics[0].category)}</strong> (${assessment.weakTopics[0].wrong} yanlış · %${assessment.weakTopics[0].accuracyPct ?? 0} başarı).
             </p>
-            <button type="button" class="btn btn-sm btn-outline" data-nav="exams">Yanlışlardan Tekrar Et</button>
+            <button type="button" class="btn btn-sm btn-outline" data-nav="progress">Hata Analizini Gör</button>
           ` : `
             <p class="muted" style="margin:0.25rem 0 0;">
               Bugün B1/B2 konuşma senaryolarından birini tamamlaman ve en az 15 soru çözmen önerilir.

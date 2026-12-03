@@ -343,9 +343,9 @@ export function bindSpeakingEvents(onRefresh) {
     appState.qaDraft = e.target.value;
   });
 
-  document.getElementById('btn-qa-mic')?.addEventListener('click', () => {
+  document.getElementById('btn-qa-mic')?.addEventListener('click', async () => {
     activeRecognition?.abort?.();
-    activeRecognition = startTurkishRecognition({
+    activeRecognition = await startTurkishRecognition({
       onInterim: (txt) => {
         appState.qaDraft = txt;
         const box = document.getElementById('qa-transcript-input');
@@ -444,9 +444,9 @@ export function bindSpeakingEvents(onRefresh) {
     submitDialogueTurn(inp?.value || '');
   });
 
-  document.getElementById('btn-dialogue-mic')?.addEventListener('click', () => {
+  document.getElementById('btn-dialogue-mic')?.addEventListener('click', async () => {
     activeRecognition?.abort?.();
-    activeRecognition = startTurkishRecognition({
+    activeRecognition = await startTurkishRecognition({
       onInterim: (txt) => {
         const inp = document.getElementById('dialogue-reply-input');
         if (inp) inp.value = txt;
@@ -498,9 +498,9 @@ export function bindSpeakingEvents(onRefresh) {
     appState.fluencyDraft = e.target.value;
   });
 
-  document.getElementById('btn-fluency-mic')?.addEventListener('click', () => {
+  document.getElementById('btn-fluency-mic')?.addEventListener('click', async () => {
     activeRecognition?.abort?.();
-    activeRecognition = startTurkishRecognition({
+    activeRecognition = await startTurkishRecognition({
       onInterim: (txt) => {
         appState.fluencyDraft = txt;
         const box = document.getElementById('fluency-transcript-input');
@@ -558,10 +558,10 @@ export function bindSpeakingEvents(onRefresh) {
     appState.pronSpoken = e.target.value;
   });
 
-  document.getElementById('btn-pron-mic')?.addEventListener('click', () => {
+  document.getElementById('btn-pron-mic')?.addEventListener('click', async () => {
     const active = PRONUNCIATION_DRILLS.find((p) => p.id === appState.activePronId) || PRONUNCIATION_DRILLS[0];
     activeRecognition?.abort?.();
-    activeRecognition = startTurkishRecognition({
+    activeRecognition = await startTurkishRecognition({
       onResult: (txt) => {
         appState.pronSpoken = txt;
         appState.pronFeedback = comparePronunciation(active.text, txt);

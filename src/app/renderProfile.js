@@ -1,7 +1,6 @@
 import { VOCAB_CARDS } from '../data/vocabData.js';
 import { getDailySummary } from '../services/timerService.js';
 import { computeStudentAssessment } from '../services/assessmentService.js';
-import { getValidationReport } from '../services/questionService.js';
 import {
   updateStudentProfile,
   changeStudentPassword,
@@ -16,7 +15,6 @@ export function renderProfile() {
   const progress = appState.progress;
   const daily = getDailySummary(progress);
   const assessment = computeStudentAssessment(progress);
-  const report = getValidationReport();
   const fullName = `${user.firstName} ${user.lastName}`.trim();
 
   const learnedWords = VOCAB_CARDS.filter((w) => progress.vocabStatus?.[w.id] === 'learned');
@@ -114,15 +112,22 @@ export function renderProfile() {
         ${(progress.exams || []).length === 0
           ? `<p class="muted">Henüz tamamlanmış sınav kaydınız bulunmuyor.</p>`
           : `<div style="display:flex; flex-direction:column; gap:0.5rem; max-height:240px; overflow-y:auto;">
-              ${[...(progress.exams || [])].reverse().slice(0, 10).map((ex) => `
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:0.55rem 0.7rem; background:var(--surface-muted); border-radius:9px;">
-                  <div>
-                    <strong style="font-size:0.88rem;">${escapeHtml(ex.modeLabel || ex.level)}</strong>
-                    <div class="muted" style="font-size:0.76rem;">${escapeHtml(ex.date || '')} · ${ex.correct}/${ex.total} doğru</div>
+              ${[...(progress.exams || [])].reverse().slice(0, 10).map((ex) => {
+                const acc = Number(ex.accuracyPct ?? ex.pct ?? 0);
+                const c = Number(ex.correctCount ?? ex.correct ?? 0);
+                const t = Number(ex.totalQuestions ?? ex.total ?? 0);
+                const b = Number(ex.blankCount ?? 0);
+                const w = ex.wrongCount !== undefined ? Number(ex.wrongCount) : Math.max(0, t - c - b);
+                return `
+                  <div style="display:flex; justify-content:space-between; align-items:center; padding:0.55rem 0.7rem; background:var(--surface-muted); border-radius:9px;">
+                    <div>
+                      <strong style="font-size:0.88rem;">${escapeHtml(ex.modeLabel || ex.level)}</strong>
+                      <div class="muted" style="font-size:0.76rem;">${escapeHtml(ex.date || '')} · ${c}D / ${w}Y / ${b}B</div>
+                    </div>
+                    <span class="badge ${acc >= 70 ? 'badge-primary' : 'badge-warn'}">%${acc}</span>
                   </div>
-                  <span class="badge ${ex.pct >= 70 ? 'badge-primary' : 'badge-warn'}">%${ex.pct}</span>
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>`
         }
 
@@ -150,16 +155,7 @@ export function renderProfile() {
             </div>`
         }
 
-        <h3 class="section-title" style="margin-top:0.85rem;">Soru Havuzu Otomatik Doğrulama</h3>
-        ${report ? `
-          <div style="padding:0.65rem; border-radius:10px; background:var(--surface-muted); font-size:0.84rem; margin-bottom:0.85rem;">
-            <div><strong>Toplam:</strong> ${report.total.toLocaleString('tr-TR')} / ${report.targetTotal.toLocaleString('tr-TR')} · <strong>Durum:</strong> ${report.isHealthy ? '✅ Sağlıklı' : '⚠️ Uyarı'}</div>
-            <div class="muted">A1: ${report.counts.A1} · A2: ${report.counts.A2} · B1: ${report.counts.B1} · B2: ${report.counts.B2}</div>
-            <div class="muted">Tekrarlanan: ${report.duplicateCount} · Hatalı anahtar: ${report.invalidAnswerCount}</div>
-          </div>
-        ` : `<p class="muted">Soru havuzu yükleniyor...</p>`}
-
-        <h3 class="section-title">Hesap Verisi Yedekleme</h3>
+        <h3 class="section-title" style="margin-top:0.85rem;">Hesap Verisi Yedekleme</h3>
         <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
           <button type="button" id="btn-export-backup" class="btn btn-sm btn-outline">JSON Yedeği İndir</button>
           <label class="btn btn-sm btn-outline" style="cursor:pointer;">

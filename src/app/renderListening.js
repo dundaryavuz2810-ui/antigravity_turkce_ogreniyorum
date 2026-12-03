@@ -1,14 +1,29 @@
 import { LISTENING_MODULES } from '../data/listeningData.js';
-import { isTtsSupported, speakTurkish, stopSpeaking } from '../services/speechService.js';
+import {
+  isTtsSupported,
+  getTtsStatus,
+  openAndroidTtsSettings,
+  speakTurkish,
+  pauseTurkish,
+  resumeTurkish,
+  replayLastTurkish,
+  stopSpeaking,
+  getPlaybackState,
+  subscribeTtsState
+} from '../services/speechService.js';
 import { saveUserProgress } from '../services/storageService.js';
 import { appState, escapeHtml, showToast } from './state.js';
 
 let showTranscript = false;
+let selectedSpeed = 0.95;
+let ttsDiag = null;
+let ttsUnsub = null;
 
 export function renderListening() {
   const active = LISTENING_MODULES.find((m) => m.id === appState.activeListeningId) || LISTENING_MODULES[0];
   const doneSet = new Set(appState.progress?.listeningCompleted || []);
   const ttsOk = isTtsSupported();
+  const playState = getPlaybackState();
 
   return `
     <div class="card">
@@ -16,8 +31,17 @@ export function renderListening() {
       <h2 class="section-title" style="margin-top:0.35rem; margin-bottom:0;">Seviyelere Göre Türkçe Dinleme Kayıtları</h2>
     </div>
 
+    ${ttsDiag && ttsDiag.engine === 'android-native' && !ttsDiag.turkishInstalled ? `
+      <div class="card card-compact" style="border-color:var(--warn); background:var(--warn-soft); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.65rem;">
+        <div style="font-size:0.86rem; color:#78350f;">
+          <strong>Türkçe Ses Paketi Bulunamadı:</strong> ${escapeHtml(ttsDiag.message)}
+        </div>
+        <button type="button" id="btn-open-tts-settings" class="btn btn-sm btn-outline">⚙️ Ses Ayarlarını Aç</button>
+      </div>
+    ` : ''}
+
     <div class="grid-2">
-      <section class="card" style="max-height:520px; overflow-y:auto;">
+      <section class="card" style="max-height:460px; overflow-y:auto;">
         <h3 class="section-title">Dinleme Parçaları (${LISTENING_MODULES.length})</h3>
         <div style="display:grid; gap:0.5rem;">
           ${LISTENING_MODULES.map((m) => `
@@ -43,10 +67,21 @@ export function renderListening() {
         </div>
         <h3 class="section-title" style="margin-top:0.45rem;">${escapeHtml(active.title)}</h3>
 
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin:0.75rem 0;">
-          <button type="button" id="btn-listen-normal" class="btn btn-sm btn-primary">🔊 Dinle (Normal Hız)</button>
-          <button type="button" id="btn-listen-slow" class="btn btn-sm btn-outline">🐢 Yavaş Dinle</button>
+        <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center; margin:0.75rem 0;">
+          <button type="button" id="btn-listen-play" class="btn btn-sm btn-primary">▶ Dinle</button>
+          ${playState === 'playing' ? `
+            <button type="button" id="btn-listen-pause" class="btn btn-sm btn-outline">⏸ Duraklat</button>
+          ` : playState === 'paused' ? `
+            <button type="button" id="btn-listen-resume" class="btn btn-sm btn-accent">▶ Devam Et</button>
+          ` : ''}
+          <button type="button" id="btn-listen-replay" class="btn btn-sm btn-outline">🔁 Tekrar</button>
           <button type="button" id="btn-listen-stop" class="btn btn-sm btn-outline">⏹ Durdur</button>
+
+          <select id="listening-speed-select" class="select" aria-label="Konuşma hızı" style="width:auto; padding:0.35rem 0.6rem; font-size:0.84rem;">
+            <option value="0.75" ${selectedSpeed === 0.75 ? 'selected' : ''}>0.75x Yavaş</option>
+            <option value="0.95" ${selectedSpeed === 0.95 ? 'selected' : ''}>1.0x Normal</option>
+            <option value="1.15" ${selectedSpeed === 1.15 ? 'selected' : ''}>1.15x Hızlı</option>
+          </select>
         </div>
 
         ${showTranscript || !ttsOk ? `
@@ -56,7 +91,7 @@ export function renderListening() {
         ` : ''}
 
         <h4 style="margin:0.85rem 0 0.5rem;">Anlama Soruları</h4>
-        <div style="display:grid; gap:0.85rem;">
+        <div style="display:grid; gap:0.8rem;">
           ${active.questions.map((q, qi) => {
             const chosen = appState.listeningAnswers[qi];
             return `
@@ -93,6 +128,22 @@ export function renderListening() {
 }
 
 export function bindListeningEvents(onRefresh) {
+  if (!ttsDiag) {
+    getTtsStatus().then((diag) => {
+      ttsDiag = diag;
+      if (diag.engine === 'android-native' && !diag.turkishInstalled) onRefresh();
+    });
+  }
+  if (!ttsUnsub) {
+    ttsUnsub = subscribeTtsState(() => {
+      if (appState.route === 'listening') onRefresh();
+    });
+  }
+
+  document.getElementById('btn-open-tts-settings')?.addEventListener('click', () => {
+    openAndroidTtsSettings();
+  });
+
   document.querySelectorAll('[data-select-listening]').forEach((btn) => {
     btn.addEventListener('click', () => {
       stopSpeaking();
@@ -108,14 +159,33 @@ export function bindListeningEvents(onRefresh) {
     onRefresh();
   });
 
-  const playActive = (rate) => {
+  document.getElementById('listening-speed-select')?.addEventListener('change', (e) => {
+    selectedSpeed = Number(e.target.value || 0.95);
+  });
+
+  const playActive = () => {
     const active = LISTENING_MODULES.find((m) => m.id === appState.activeListeningId) || LISTENING_MODULES[0];
     const fullText = active.lines.map((l) => `${l.speaker}: ${l.text}`).join(' ');
-    speakTurkish(fullText, { rate, onError: (m) => showToast(m, 'warn') });
+    speakTurkish(fullText, {
+      rate: selectedSpeed,
+      onError: (m, code) => {
+        showToast(m, 'warn', 5500);
+        if (code === 'TURKISH_VOICE_MISSING') {
+          ttsDiag = { engine: 'android-native', turkishInstalled: false, message: m };
+          onRefresh();
+        }
+      }
+    });
   };
 
-  document.getElementById('btn-listen-normal')?.addEventListener('click', () => playActive(0.95));
-  document.getElementById('btn-listen-slow')?.addEventListener('click', () => playActive(0.75));
+  document.getElementById('btn-listen-play')?.addEventListener('click', playActive);
+  document.getElementById('btn-listen-pause')?.addEventListener('click', () => pauseTurkish());
+  document.getElementById('btn-listen-resume')?.addEventListener('click', () => resumeTurkish());
+  document.getElementById('btn-listen-replay')?.addEventListener('click', () => {
+    replayLastTurkish({ rate: selectedSpeed }).then((started) => {
+      if (!started) playActive();
+    });
+  });
   document.getElementById('btn-listen-stop')?.addEventListener('click', () => stopSpeaking());
 
   document.querySelectorAll('[data-lst-q]').forEach((btn) => {

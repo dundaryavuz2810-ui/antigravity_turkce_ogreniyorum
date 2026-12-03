@@ -53,7 +53,9 @@ export function renderTopbarHtml() {
             ${paused ? '⏸️' : '⏱️'} ${daily.todayMinutes}/${daily.goalMinutes} dk (%${daily.completionPct})
           </span>
           <span class="badge badge-primary">Seviye: ${escapeHtml(currentLvl)}</span>
-          <span class="badge top-solved-badge">${assessment.totalSolved} Soru · ${assessment.speakingDone} Konuşma</span>
+          <span class="badge top-solved-badge">
+            ${assessment.totalAnswered} Soru (${assessment.overallAccuracyPct !== null ? `%${assessment.overallAccuracyPct}` : 'Yeni'}) · ${assessment.speakingDone} Konuşma
+          </span>
         </div>
 
         <div class="top-progress-right">

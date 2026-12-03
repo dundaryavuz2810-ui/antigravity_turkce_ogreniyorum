@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'turkce-ogreniyorum-v3.0.2';
+const CACHE_VERSION = 'turkce-ogreniyorum-v4.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',

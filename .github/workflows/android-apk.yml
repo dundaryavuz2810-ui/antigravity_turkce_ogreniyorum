@@ -49,9 +49,12 @@ jobs:
       - name: Web uygulamasini derle
         run: npm run build
 
-      - name: Android projesini olustur ve senkronize et
+      - name: Android projesini olustur, yerel ses eklentisini kopyala ve senkronize et
         run: |
           CI=true npx cap add android
+          mkdir -p android/app/src/main/java/com/turkceogreniyorum/app
+          cp native-android/TurkishSpeechPlugin.java android/app/src/main/java/com/turkceogreniyorum/app/
+          cp native-android/MainActivity.java android/app/src/main/java/com/turkceogreniyorum/app/
           npx cap sync android
 
       - name: Mikrofon izni ve APK boyut kucultme (R8/Shrink) ayarla

@@ -3,6 +3,7 @@ import { DAILY_BUCKETS } from '../data/categories.js';
 export const LEGACY_STORE_KEY = 'turkce_ogreniyorum_html_v1';
 export const ACCOUNTS_KEY = 'turkce_ogreniyorum_auth_accounts_v2';
 export const SESSION_KEY = 'turkce_ogreniyorum_session_v2';
+const PENDING_SYNC_KEY = 'turkce_ogreniyorum_pending_sync_v2';
 const CLOUD_FALLBACK_ORIGIN = 'https://antigravity-turkce-ogreniyorum.vercel.app';
 
 export function getApiBaseUrl() {
@@ -26,16 +27,25 @@ export function getLocalDateKey(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-export function getLast7Days() {
+export function getLastNDays(n = 7) {
   const days = [];
   const now = new Date();
-  for (let offset = 6; offset >= 0; offset--) {
+  for (let offset = n - 1; offset >= 0; offset--) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
     const key = getLocalDateKey(d);
     const label = d.toLocaleDateString('tr-TR', { weekday: 'short' });
-    days.push({ key, label, fullDate: d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) });
+    days.push({
+      key,
+      label,
+      shortDate: d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' }),
+      fullDate: d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })
+    });
   }
   return days;
+}
+
+export function getLast7Days() {
+  return getLastNDays(7);
 }
 
 export function createEmptyDailyBuckets() {
@@ -61,13 +71,15 @@ export function createDefaultProgress(preferredLevel = 'B1') {
     totalAnswered: 0,
     answeredIds: [],
     wrongQuestionIds: [],
+    questionHistory: {},
     vocabStatus: {},
     listeningCompleted: [],
     readingCompleted: [],
     speakingCompleted: [],
     speakingSessions: [],
     writingSubmissions: [],
-    exams: []
+    exams: [],
+    updatedAt: new Date().toISOString()
   };
 }
 
@@ -84,6 +96,9 @@ export function normalizeDailyRollover(progress) {
   if (!progress.weeklyMinutes || typeof progress.weeklyMinutes !== 'object') {
     progress.weeklyMinutes = {};
   }
+  if (!progress.questionHistory || typeof progress.questionHistory !== 'object') {
+    progress.questionHistory = {};
+  }
   if (progress.lastActiveDate !== today) {
     progress.dailyMinutesToday = 0;
     progress.dailySecondsBuffer = 0;
@@ -96,12 +111,124 @@ export function normalizeDailyRollover(progress) {
   return progress;
 }
 
-export function mergeCloudProgress(cloudRaw, preferredLevel = 'B1') {
-  const base = createDefaultProgress(preferredLevel);
-  if (!cloudRaw || typeof cloudRaw !== 'object' || Object.keys(cloudRaw).length === 0) {
-    return base;
+function getExamUniqueKey(ex) {
+  if (ex?.id) return String(ex.id);
+  return `${ex?.createdAt || ex?.date || ''}_${ex?.mode || ''}_${ex?.level || ''}_${ex?.correctCount ?? ex?.correct ?? 0}_${ex?.totalQuestions ?? ex?.total ?? 0}`;
+}
+
+export function mergeProgressRecords(localRaw, cloudRaw, preferredLevel = 'B1') {
+  const a = normalizeDailyRollover({ ...createDefaultProgress(preferredLevel), ...(localRaw || {}) });
+  const b = normalizeDailyRollover({ ...createDefaultProgress(preferredLevel), ...(cloudRaw || {}) });
+
+  const unionSet = (x, y) => Array.from(new Set([...(Array.isArray(x) ? x : []), ...(Array.isArray(y) ? y : [])]));
+
+  // Sınavları benzersiz ID ile birleştir (tekrar veya kayıp olmadan)
+  const examMap = new Map();
+  for (const ex of [...(a.exams || []), ...(b.exams || [])]) {
+    if (!ex || typeof ex !== 'object') continue;
+    const key = getExamUniqueKey(ex);
+    if (!examMap.has(key)) examMap.set(key, ex);
   }
-  return normalizeDailyRollover({ ...base, ...cloudRaw });
+  const exams = Array.from(examMap.values()).sort((x, y) =>
+    String(x.createdAt || x.date || '').localeCompare(String(y.createdAt || y.date || ''))
+  );
+
+  // Soru bazlı geçmişi birleştir
+  const questionHistory = { ...(a.questionHistory || {}) };
+  for (const [qId, qRec] of Object.entries(b.questionHistory || {})) {
+    const prev = questionHistory[qId];
+    if (!prev) {
+      questionHistory[qId] = qRec;
+    } else {
+      const pickB = String(qRec.lastAt || '') >= String(prev.lastAt || '');
+      questionHistory[qId] = {
+        ...prev,
+        ...qRec,
+        attempts: Math.max(Number(prev.attempts || 0), Number(qRec.attempts || 0)),
+        correctCount: Math.max(Number(prev.correctCount || 0), Number(qRec.correctCount || 0)),
+        wrongCount: Math.max(Number(prev.wrongCount || 0), Number(qRec.wrongCount || 0)),
+        blankCount: Math.max(Number(prev.blankCount || 0), Number(qRec.blankCount || 0)),
+        lastStatus: pickB ? qRec.lastStatus : prev.lastStatus,
+        lastUserAnswer: pickB ? qRec.lastUserAnswer : prev.lastUserAnswer,
+        lastAt: pickB ? qRec.lastAt : prev.lastAt
+      };
+    }
+  }
+
+  // Konuşma ve yazma oturumlarını tekilleştirerek birleştir
+  const spkMap = new Map();
+  for (const s of [...(a.speakingSessions || []), ...(b.speakingSessions || [])]) {
+    const k = s?.id || `${s?.date}_${s?.mode}_${s?.title}_${s?.wordCount}`;
+    if (!spkMap.has(k)) spkMap.set(k, s);
+  }
+  const wrtMap = new Map();
+  for (const w of [...(a.writingSubmissions || []), ...(b.writingSubmissions || [])]) {
+    const k = w?.id || `${w?.date}_${w?.taskId}_${w?.wordCount}`;
+    if (!wrtMap.has(k)) wrtMap.set(k, w);
+  }
+
+  // Günlük ve haftalık çalışma dakikaları (cihazlar arası toplam düşmesin)
+  const weeklyMinutes = { ...(a.weeklyMinutes || {}) };
+  for (const [day, mins] of Object.entries(b.weeklyMinutes || {})) {
+    weeklyMinutes[day] = Math.max(Number(weeklyMinutes[day] || 0), Number(mins || 0));
+  }
+
+  const today = getLocalDateKey();
+  const dailyBuckets = createEmptyDailyBuckets();
+  for (const bk of DAILY_BUCKETS) {
+    dailyBuckets[bk.id] = Math.max(Number(a.dailyBuckets?.[bk.id] || 0), Number(b.dailyBuckets?.[bk.id] || 0));
+  }
+
+  const answeredIds = unionSet(a.answeredIds, b.answeredIds);
+  const wrongIdsSet = new Set(unionSet(a.wrongQuestionIds, b.wrongQuestionIds));
+  for (const [qId, rec] of Object.entries(questionHistory)) {
+    if (rec.lastStatus === 'wrong') wrongIdsSet.add(qId);
+    else if (rec.lastStatus === 'correct') wrongIdsSet.delete(qId);
+  }
+
+  const dailyToday = Math.max(Number(a.dailyMinutesToday || 0), Number(b.dailyMinutesToday || 0), Number(weeklyMinutes[today] || 0));
+  weeklyMinutes[today] = dailyToday;
+
+  const totalMinutes = Math.max(
+    Number(a.totalMinutes || 0),
+    Number(b.totalMinutes || 0),
+    Object.values(weeklyMinutes).reduce((s, v) => s + Number(v || 0), 0)
+  );
+
+  const bIsNewer = String(b.updatedAt || '') > String(a.updatedAt || '');
+
+  return normalizeDailyRollover({
+    currentLevel: (bIsNewer ? b.currentLevel : a.currentLevel) || preferredLevel,
+    dailyMinutesToday: dailyToday,
+    dailySecondsBuffer: Math.max(Number(a.dailySecondsBuffer || 0), Number(b.dailySecondsBuffer || 0)),
+    lastActiveDate: today,
+    dailyGoalNotifiedDate: a.dailyGoalNotifiedDate || b.dailyGoalNotifiedDate || '',
+    dailyBuckets,
+    weeklyMinutes,
+    totalMinutes,
+    totalAnswered: Math.max(Number(a.totalAnswered || 0), Number(b.totalAnswered || 0), answeredIds.length),
+    answeredIds,
+    wrongQuestionIds: Array.from(wrongIdsSet),
+    questionHistory,
+    vocabStatus: { ...(a.vocabStatus || {}), ...(b.vocabStatus || {}) },
+    listeningCompleted: unionSet(a.listeningCompleted, b.listeningCompleted),
+    readingCompleted: unionSet(a.readingCompleted, b.readingCompleted),
+    speakingCompleted: unionSet(a.speakingCompleted, b.speakingCompleted),
+    speakingSessions: Array.from(spkMap.values()),
+    writingSubmissions: Array.from(wrtMap.values()),
+    exams,
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export function mergeCloudProgress(cloudRaw, preferredLevel = 'B1', localRaw = null) {
+  if (!cloudRaw || typeof cloudRaw !== 'object' || Object.keys(cloudRaw).length === 0) {
+    return localRaw ? normalizeDailyRollover({ ...createDefaultProgress(preferredLevel), ...localRaw }) : createDefaultProgress(preferredLevel);
+  }
+  if (localRaw && typeof localRaw === 'object') {
+    return mergeProgressRecords(localRaw, cloudRaw, preferredLevel);
+  }
+  return normalizeDailyRollover({ ...createDefaultProgress(preferredLevel), ...cloudRaw });
 }
 
 export function loadUserProgress(userId, preferredLevel = 'B1') {
@@ -118,10 +245,26 @@ export function loadUserProgress(userId, preferredLevel = 'B1') {
 
 let cloudSyncTimer = null;
 
+function setPendingSync(userId, flag) {
+  try {
+    if (flag) localStorage.setItem(`${PENDING_SYNC_KEY}_${userId}`, '1');
+    else localStorage.removeItem(`${PENDING_SYNC_KEY}_${userId}`);
+  } catch { /* ignore */ }
+}
+
+export function hasPendingCloudSync(userId) {
+  try {
+    return localStorage.getItem(`${PENDING_SYNC_KEY}_${userId}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export async function pushProgressToCloud(progress) {
   const session = readSession();
   if (!session?.accessToken || !progress) return false;
   try {
+    progress.updatedAt = new Date().toISOString();
     const resp = await fetch(`${getApiBaseUrl()}/api/progress`, {
       method: 'PUT',
       headers: {
@@ -130,14 +273,27 @@ export async function pushProgressToCloud(progress) {
       },
       body: JSON.stringify({ progress })
     });
-    return resp.ok;
+    if (resp.ok) {
+      const data = await resp.json().catch(() => null);
+      if (data?.progress && session.userId) {
+        const merged = mergeProgressRecords(progress, data.progress);
+        Object.assign(progress, merged);
+        localStorage.setItem(getUserProgressKey(session.userId), JSON.stringify(progress));
+      }
+      if (session.userId) setPendingSync(session.userId, false);
+      return true;
+    }
+    if (session.userId) setPendingSync(session.userId, true);
+    return false;
   } catch {
+    if (session.userId) setPendingSync(session.userId, true);
     return false;
   }
 }
 
 export function saveUserProgress(userId, progress) {
   if (!userId || !progress) return;
+  progress.updatedAt = new Date().toISOString();
   try {
     localStorage.setItem(getUserProgressKey(userId), JSON.stringify(progress));
   } catch (err) {
@@ -146,10 +302,11 @@ export function saveUserProgress(userId, progress) {
 
   const session = readSession();
   if (session?.accessToken) {
+    setPendingSync(userId, true);
     if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
     cloudSyncTimer = window.setTimeout(() => {
       pushProgressToCloud(progress);
-    }, 1200);
+    }, 1000);
   }
 }
 
@@ -224,9 +381,9 @@ export function importLegacyIntoProgress(targetProgress, legacyRaw) {
   targetProgress.vocabStatus = { ...(legacyRaw.vocabStatus || {}), ...(targetProgress.vocabStatus || {}) };
 
   if (Array.isArray(legacyRaw.exams)) {
-    const existingIds = new Set((targetProgress.exams || []).map((e) => `${e.date}_${e.mode}_${e.pct}`));
+    const existingIds = new Set((targetProgress.exams || []).map((e) => getExamUniqueKey(e)));
     for (const ex of legacyRaw.exams) {
-      const k = `${ex.date}_${ex.mode}_${ex.pct}`;
+      const k = getExamUniqueKey(ex);
       if (!existingIds.has(k)) targetProgress.exams.push(ex);
     }
   }
@@ -263,9 +420,5 @@ export function validateAndMergeBackup(rawJson, activeUserId, currentProgress) {
   if (parsed.accountOwnerId && parsed.accountOwnerId !== activeUserId) {
     throw new Error('Güvenlik kuralı: Bu yedek başka bir öğrenci hesabına aittir ve bu hesaba aktarılamaz.');
   }
-  const merged = {
-    ...currentProgress,
-    ...parsed.progress
-  };
-  return normalizeDailyRollover(merged);
+  return mergeProgressRecords(currentProgress, parsed.progress);
 }

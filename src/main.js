@@ -4,6 +4,7 @@ import {
   loadUserProgress,
   saveUserProgress,
   pushProgressToCloud,
+  hasPendingCloudSync,
   inspectLegacyData,
   importLegacyIntoProgress,
   clearLegacyData
@@ -109,7 +110,7 @@ function bindMainSectionEvents() {
       bindVocabEvents(renderApp);
       break;
     case 'progress':
-      bindProgressEvents(() => navigateTo('exams'));
+      bindProgressEvents(() => navigateTo('exams'), renderApp);
       break;
     case 'profile':
       bindProfileEvents(renderApp);
@@ -229,6 +230,9 @@ function setupOfflineAndPwa() {
   const updateOfflineUi = () => {
     if (!banner) return;
     banner.hidden = navigator.onLine;
+    if (navigator.onLine && appState.user && appState.progress && hasPendingCloudSync(appState.user.id)) {
+      pushProgressToCloud(appState.progress);
+    }
   };
   window.addEventListener('online', updateOfflineUi);
   window.addEventListener('offline', updateOfflineUi);

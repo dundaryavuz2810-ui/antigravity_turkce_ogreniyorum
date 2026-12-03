@@ -5,6 +5,7 @@ import {
   readSession,
   writeSession,
   loadUserProgress,
+  pushProgressToCloud,
   mergeCloudProgress,
   createDefaultProgress
 } from './storageService.js';
@@ -155,8 +156,10 @@ export async function syncSessionFromCloud() {
 
     session.userSnapshot = data.user;
     writeSession(session);
-    const mergedProgress = mergeCloudProgress(data.progress);
+    const localExisting = loadUserProgress(data.user.id, 'B1');
+    const mergedProgress = mergeCloudProgress(data.progress, 'B1', localExisting);
     saveUserProgressLocalOnly(data.user.id, mergedProgress);
+    pushProgressToCloud(mergedProgress);
     return { user: data.user, progress: mergedProgress };
   } catch {
     return null;

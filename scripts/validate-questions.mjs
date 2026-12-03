@@ -64,6 +64,10 @@ for (const [level, expectedCount] of Object.entries(EXPECTED_COUNTS)) {
         levelErrors++;
       }
     }
+    if (String(q.prompt || '').includes('`n') || String(q.explanation || '').includes('`n')) {
+      if (levelErrors < 10) console.error(`[${level}] Bozuk satır karakteri: ${q.id}`);
+      levelErrors++;
+    }
     if (q.level !== level) {
       if (levelErrors < 10) console.error(`[${level}] Seviye uyuşmazlığı: ${q.id} -> ${q.level}`);
       levelErrors++;
@@ -74,21 +78,34 @@ for (const [level, expectedCount] of Object.entries(EXPECTED_COUNTS)) {
     }
     globalIds.add(q.id);
 
-    const key = `${q.level}|${q.prompt}|${q.subPrompt || ''}|${q.correctAnswer}`;
+    const ansKey = typeof q.correctAnswer === 'object' ? JSON.stringify(q.correctAnswer) : q.correctAnswer;
+    const key = `${q.level}|${q.type}|${q.prompt}|${q.subPrompt || ''}|${ansKey}`;
     if (globalPrompts.has(key)) {
       if (levelErrors < 10) console.error(`[${level}] Tekrarlanan soru içeriği: ${q.id}`);
       levelErrors++;
     }
     globalPrompts.add(key);
 
-    if (q.type !== 'ordering' && q.type !== 'matching' && q.type !== 'short_answer' && Array.isArray(q.options) && q.options.length > 0) {
+    if (q.type === 'matching') {
+      if (!q.correctAnswer || typeof q.correctAnswer !== 'object' || Object.keys(q.correctAnswer).length < 2) {
+        if (levelErrors < 10) console.error(`[${level}] Eşleştirme cevabı geçersiz: ${q.id}`);
+        levelErrors++;
+      }
+    } else if (q.type === 'ordering') {
+      if (!Array.isArray(q.options) || q.options.length < 2) {
+        if (levelErrors < 10) console.error(`[${level}] Sıralama sorusunda kelimeler eksik: ${q.id}`);
+        levelErrors++;
+      }
+    } else if (q.type !== 'short_answer' && Array.isArray(q.options) && q.options.length > 0) {
+      const uniq = new Set(q.options.map((o) => String(o).trim().toLowerCase()));
+      if (uniq.size !== q.options.length) {
+        if (levelErrors < 10) console.error(`[${level}] Seçeneklerde tekrar var: ${q.id}`);
+        levelErrors++;
+      }
       if (!q.options.includes(q.correctAnswer)) {
         if (levelErrors < 10) console.error(`[${level}] Doğru cevap seçeneklerde yok: ${q.id}`);
         levelErrors++;
       }
-    } else if (q.type === 'ordering' && (!Array.isArray(q.options) || q.options.length < 2)) {
-      if (levelErrors < 10) console.error(`[${level}] Sıralama sorusunda kelimeler eksik: ${q.id}`);
-      levelErrors++;
     }
   }
 

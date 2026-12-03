@@ -1,51 +1,290 @@
 import { normalizeTr } from './questionService.js';
 
-export function isTtsSupported() {
+function getNativePlugin() {
+  if (typeof window === 'undefined') return null;
+  return window.Capacitor?.Plugins?.TurkishSpeech || null;
+}
+
+export function isNativeAndroidTtsAvailable() {
+  return Boolean(getNativePlugin()?.speak);
+}
+
+export function isWebTtsAvailable() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 }
 
+export function isTtsSupported() {
+  return isNativeAndroidTtsAvailable() || isWebTtsAvailable();
+}
+
 export function isSttSupported() {
+  if (getNativePlugin()?.startListening) return true;
   if (typeof window === 'undefined') return false;
   return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 }
 
-let activeUtterances = [];
+let ttsPlaybackState = 'idle'; // idle | playing | paused
+let lastSpokenText = '';
+let lastSpokenRate = 0.95;
+let stateListeners = new Set();
+let nativeListenersBound = false;
+let webChunks = [];
+let webChunkIdx = 0;
+let webRate = 0.95;
 
-export function stopSpeaking() {
-  if (isTtsSupported()) {
-    window.speechSynthesis.cancel();
+function emitPlaybackState(state) {
+  ttsPlaybackState = state;
+  for (const cb of stateListeners) {
+    try { cb(state); } catch { /* ignore */ }
   }
-  activeUtterances = [];
 }
 
-export function speakTurkish(text, { rate = 0.95, onEnd, onError } = {}) {
-  if (!isTtsSupported()) {
-    onError?.('Tarayıcınız sesli okuma (TTS) özelliğini desteklemiyor. Metni ekrandan takip edebilirsiniz.');
+export function subscribeTtsState(cb) {
+  stateListeners.add(cb);
+  return () => stateListeners.delete(cb);
+}
+
+export function getPlaybackState() {
+  return ttsPlaybackState;
+}
+
+function bindNativeEventsOnce() {
+  const native = getNativePlugin();
+  if (!native || nativeListenersBound || !native.addListener) return;
+  nativeListenersBound = true;
+  native.addListener('ttsState', (ev) => {
+    if (ev?.state === 'playing' || ev?.state === 'paused' || ev?.state === 'idle') {
+      emitPlaybackState(ev.state);
+    } else if (ev?.state === 'error') {
+      emitPlaybackState('idle');
+    }
+  });
+}
+
+// Arka plana alınınca sesli okumayı güvenli şekilde duraklat
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && ttsPlaybackState === 'playing') {
+      pauseTurkish();
+    }
+  });
+}
+
+export async function getTtsStatus() {
+  const native = getNativePlugin();
+  if (native?.checkTts) {
+    try {
+      const info = await native.checkTts();
+      return {
+        engine: 'android-native',
+        supported: Boolean(info.supported),
+        turkishInstalled: Boolean(info.turkishInstalled),
+        missingData: Boolean(info.missingData),
+        message: info.message || ''
+      };
+    } catch {
+      return {
+        engine: 'android-native',
+        supported: false,
+        turkishInstalled: false,
+        missingData: false,
+        message: 'Android ses motoru durumu alınamadı.'
+      };
+    }
+  }
+  if (isWebTtsAvailable()) {
+    const voices = window.speechSynthesis.getVoices();
+    const hasTr = voices.some((v) => v.lang && v.lang.toLowerCase().startsWith('tr'));
+    return {
+      engine: 'web-speech',
+      supported: true,
+      turkishInstalled: hasTr || voices.length === 0,
+      missingData: false,
+      message: hasTr ? 'Tarayıcı Türkçe sesli okuma hazır.' : 'Tarayıcı sesli okuma kullanılabilir.'
+    };
+  }
+  return {
+    engine: 'none',
+    supported: false,
+    turkishInstalled: false,
+    missingData: false,
+    message: 'Bu cihazda sesli okuma motoru bulunamadı.'
+  };
+}
+
+export async function openAndroidTtsSettings() {
+  const native = getNativePlugin();
+  if (native?.openTtsSettings) {
+    try {
+      await native.openTtsSettings();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function stopSpeaking() {
+  const native = getNativePlugin();
+  if (native?.stop) {
+    try { await native.stop(); } catch { /* ignore */ }
+  }
+  if (isWebTtsAvailable()) {
+    window.speechSynthesis.cancel();
+  }
+  webChunks = [];
+  webChunkIdx = 0;
+  emitPlaybackState('idle');
+}
+
+export async function pauseTurkish() {
+  if (ttsPlaybackState !== 'playing') return;
+  const native = getNativePlugin();
+  if (native?.pause) {
+    try {
+      await native.pause();
+      emitPlaybackState('paused');
+      return;
+    } catch { /* ignore */ }
+  }
+  if (isWebTtsAvailable()) {
+    window.speechSynthesis.cancel();
+    emitPlaybackState('paused');
+  }
+}
+
+export async function resumeTurkish() {
+  if (ttsPlaybackState !== 'paused') return;
+  const native = getNativePlugin();
+  if (native?.resume) {
+    try {
+      await native.resume();
+      emitPlaybackState('playing');
+      return;
+    } catch { /* ignore */ }
+  }
+  if (isWebTtsAvailable() && webChunks.length > 0 && webChunkIdx < webChunks.length) {
+    emitPlaybackState('playing');
+    speakNextWebChunk();
+  }
+}
+
+export async function replayLastTurkish(opts = {}) {
+  if (!lastSpokenText) return false;
+  return speakTurkish(lastSpokenText, { rate: lastSpokenRate, ...opts });
+}
+
+function speakNextWebChunk(onEnd, onError) {
+  if (ttsPlaybackState !== 'playing' || webChunkIdx >= webChunks.length) {
+    if (webChunkIdx >= webChunks.length) {
+      emitPlaybackState('idle');
+      onEnd?.();
+    }
+    return;
+  }
+  const utter = new SpeechSynthesisUtterance(webChunks[webChunkIdx]);
+  utter.lang = 'tr-TR';
+  utter.rate = webRate;
+  const voices = window.speechSynthesis.getVoices();
+  const trVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('tr'));
+  if (trVoice) utter.voice = trVoice;
+  utter.onend = () => {
+    if (ttsPlaybackState !== 'playing') return;
+    webChunkIdx++;
+    speakNextWebChunk(onEnd, onError);
+  };
+  utter.onerror = () => {
+    emitPlaybackState('idle');
+    onError?.('Sesli okuma başlatılamadı.');
+  };
+  window.speechSynthesis.speak(utter);
+}
+
+export async function speakTurkish(text, { rate = 0.95, onEnd, onError } = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return false;
+  lastSpokenText = cleanText;
+  lastSpokenRate = rate;
+
+  const native = getNativePlugin();
+  if (native?.speak) {
+    bindNativeEventsOnce();
+    try {
+      emitPlaybackState('playing');
+      await native.speak({ text: cleanText, rate, pitch: 1.0 });
+      return true;
+    } catch (err) {
+      emitPlaybackState('idle');
+      const msg = err?.message || 'Android sesli okuma başlatılamadı.';
+      onError?.(msg, err?.code || '');
+      return false;
+    }
+  }
+
+  if (!isWebTtsAvailable()) {
+    onError?.('Bu cihazda sesli okuma özelliği bulunamadı. Metni ekrandan takip edebilirsiniz.');
     return false;
   }
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(String(text || ''));
-    utter.lang = 'tr-TR';
-    utter.rate = rate;
-    const voices = window.speechSynthesis.getVoices();
-    const trVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('tr'));
-    if (trVoice) utter.voice = trVoice;
-    utter.onend = () => onEnd?.();
-    utter.onerror = () => onError?.('Ses sentezi başlatılamadı.');
-    activeUtterances.push(utter);
-    window.speechSynthesis.speak(utter);
+    const parts = cleanText.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+    webChunks = parts.length ? parts : [cleanText];
+    webChunkIdx = 0;
+    webRate = rate;
+    emitPlaybackState('playing');
+    speakNextWebChunk(onEnd, onError);
     return true;
   } catch {
+    emitPlaybackState('idle');
     onError?.('Ses çalınırken bir sorun oluştu.');
     return false;
   }
 }
 
-export function startTurkishRecognition({ onResult, onInterim, onError, onEnd }) {
+export async function startTurkishRecognition({ onResult, onInterim, onError, onEnd }) {
+  const native = getNativePlugin();
+  if (native?.startListening) {
+    const handles = [];
+    const cleanup = () => {
+      for (const h of handles) {
+        try { h?.remove?.(); } catch { /* ignore */ }
+      }
+    };
+    try {
+      const h1 = await native.addListener('sttPartial', (ev) => {
+        if (ev?.transcript) onInterim?.(ev.transcript);
+      });
+      const h2 = await native.addListener('sttResult', (ev) => {
+        cleanup();
+        if (ev?.transcript) onResult?.(ev.transcript);
+        onEnd?.(ev?.transcript || '');
+      });
+      const h3 = await native.addListener('sttError', (ev) => {
+        cleanup();
+        onError?.(ev?.error || 'Konuşma algılanamadı.');
+      });
+      const h4 = await native.addListener('sttEnd', () => {
+        onEnd?.('');
+      });
+      handles.push(h1, h2, h3, h4);
+      await native.startListening({ language: 'tr-TR' });
+      return {
+        abort: () => {
+          cleanup();
+          native.stopListening?.().catch(() => {});
+        }
+      };
+    } catch (err) {
+      cleanup();
+      onError?.(err?.message || 'Mikrofon başlatılamadı. Metin girişi ile devam edebilirsiniz.');
+      return null;
+    }
+  }
+
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) {
-    onError?.('Bu tarayıcı veya cihaz ses tanıma (mikrofon) desteklemiyor. Aşağıdaki metin alanına cevabınızı yazarak pratik yapabilirsiniz.');
+    onError?.('Bu tarayıcı veya cihaz konuşma tanıma desteklemiyor. Aşağıdaki metin alanına yazabilirsiniz.');
     return null;
   }
   const recognition = new Rec();
@@ -75,7 +314,7 @@ export function startTurkishRecognition({ onResult, onInterim, onError, onEnd })
   recognition.onerror = (ev) => {
     const code = ev?.error || 'unknown';
     const map = {
-      'not-allowed': 'Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon izni verin veya metin girişi kullanın.',
+      'not-allowed': 'Mikrofon izni verilmedi. Tarayıcı veya telefon ayarlarından mikrofon izni verin ya da metin kutusunu kullanın.',
       'no-speech': 'Ses algılanamadı. Mikrofona biraz daha yakın konuşup tekrar deneyin.',
       'audio-capture': 'Mikrofon cihazı bulunamadı. Alternatif metin girişini kullanabilirsiniz.'
     };
