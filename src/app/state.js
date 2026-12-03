@@ -3,7 +3,8 @@ export const appState = {
   progress: null,
   legacyData: null,
   route: 'home', // home | speaking | exams | listening | reading_writing | vocab | progress | profile
-  authTab: 'login', // login | register
+  authTab: 'login', // login | register | forgot | reset
+  recoveryToken: '',
   profileMenuOpen: false,
   bankStatus: {
     loading: true,

@@ -30,8 +30,17 @@ export function getPool() {
   if (!pgUrl) {
     throw new Error('Veritabanı bağlantı adresi (POSTGRES_URL) yapılandırılmamış.');
   }
+  let cleanConnStr = pgUrl;
+  try {
+    const parsed = new URL(pgUrl);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslrootcert');
+    cleanConnStr = parsed.toString();
+  } catch {
+    // URL parse edilemezse ham dizeyle devam et
+  }
   pool = new Pool({
-    connectionString: pgUrl,
+    connectionString: cleanConnStr,
     max: 3,
     ssl: { rejectUnauthorized: false }
   });

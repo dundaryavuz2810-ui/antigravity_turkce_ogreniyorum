@@ -272,7 +272,22 @@ async function bootstrap() {
     }
   });
 
-  const existingUser = getCurrentUser();
+  // E-posta şifre sıfırlama bağlantısından dönüş (#access_token=...&type=recovery)
+  const rawHash = window.location.hash ? window.location.hash.slice(1) : '';
+  if (rawHash.includes('type=recovery') && rawHash.includes('access_token=')) {
+    const params = new URLSearchParams(rawHash);
+    const token = params.get('access_token') || '';
+    if (token) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      logoutStudent();
+      appState.user = null;
+      appState.progress = null;
+      appState.recoveryToken = token;
+      appState.authTab = 'reset';
+    }
+  }
+
+  const existingUser = appState.recoveryToken ? null : getCurrentUser();
   if (existingUser) {
     initializeUserSession(existingUser);
     syncSessionFromCloud().then((synced) => {

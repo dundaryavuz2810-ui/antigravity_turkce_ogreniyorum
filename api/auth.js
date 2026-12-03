@@ -327,6 +327,82 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
+    // 7. Şifremi Unuttum (E-posta ile sıfırlama bağlantısı gönder)
+    if (action === 'forgot' && req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      const identifier = String(body.identifier || '').trim().toLowerCase();
+      const redirectTo = String(body.redirectTo || 'https://antigravity-turkce-ogreniyorum.vercel.app/').trim();
+      if (!identifier) {
+        return res.status(400).json({ error: 'Kullanıcı adınızı veya kayıtlı e-posta adresinizi girin.' });
+      }
+
+      const profLookup = await db.query(
+        'SELECT email FROM public.profiles WHERE lower(username) = lower($1) OR lower(email) = lower($1) LIMIT 1',
+        [identifier]
+      );
+      const targetEmail = profLookup.rows[0]?.email || (identifier.includes('@') ? identifier : '');
+      if (!targetEmail) {
+        return res.status(404).json({ error: 'Bu kullanıcı adıyla eşleşen kayıtlı bir hesap bulunamadı.' });
+      }
+
+      const recResp = await fetch(`${url}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`, {
+        method: 'POST',
+        headers: {
+          apikey: anonKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ email: targetEmail })
+      });
+      if (recResp.status === 429) {
+        return res.status(429).json({ error: 'E-posta gönderim sınırına ulaşıldı. Lütfen birkaç dakika bekleyip tekrar deneyin.' });
+      }
+      if (!recResp.ok) {
+        const errData = await recResp.json().catch(() => ({}));
+        return res.status(400).json({ error: errData?.msg || errData?.message || 'Şifre sıfırlama e-postası gönderilemedi.' });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        message: 'Şifre sıfırlama bağlantısı kayıtlı e-posta adresinize gönderildi. Gelen kutunuzu ve spam klasörünü kontrol edin.'
+      });
+    }
+
+    // 8. E-posta Bağlantısından Gelen Yeni Şifreyi Kaydet
+    if (action === 'reset_confirm' && req.method === 'POST') {
+      const authUser = await verifyBearerUser(req);
+      if (!authUser?.id) {
+        return res.status(401).json({ error: 'Sıfırlama bağlantısının süresi dolmuş veya geçersiz. Lütfen yeni bir bağlantı isteyin.' });
+      }
+      const body = await parseJsonBody(req);
+      const newPassword = String(body.newPassword || '');
+      const newPasswordConfirm = String(body.newPasswordConfirm || '');
+
+      if (newPassword.length < 6) {
+        return res.status(400).json({ error: 'Yeni şifre en az 6 karakter olmalıdır.' });
+      }
+      if (newPassword !== newPasswordConfirm) {
+        return res.status(400).json({ error: 'Yeni şifre ve şifre tekrarı eşleşmiyor.' });
+      }
+
+      const updResp = await fetch(`${url}/auth/v1/admin/users/${authUser.id}`, {
+        method: 'PUT',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ password: newPassword })
+      });
+      if (!updResp.ok) {
+        return res.status(500).json({ error: 'Yeni şifre kaydedilemedi.' });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        message: 'Şifreniz başarıyla sıfırlandı. Şimdi yeni şifrenizle giriş yapabilirsiniz.'
+      });
+    }
+
     return res.status(404).json({ error: 'Geçersiz istek.' });
   } catch (err) {
     console.error('Auth API hatası:', err?.message || err);

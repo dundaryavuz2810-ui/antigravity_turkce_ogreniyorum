@@ -392,3 +392,54 @@ export async function changeStudentPassword(userId, { currentPassword, newPasswo
   accounts[idx].iterations = creds.iterations;
   writeAccounts(accounts);
 }
+
+export async function requestPasswordReset({ identifier }) {
+  const idRaw = String(identifier || '').trim().toLowerCase();
+  if (!idRaw) {
+    throw new Error('Kullanıcı adınızı veya e-posta adresinizi girin.');
+  }
+  const isPublicWeb =
+    typeof window !== 'undefined' &&
+    window.location?.protocol === 'https:' &&
+    window.location?.hostname !== 'localhost';
+  const redirectTo = isPublicWeb
+    ? `${window.location.origin}/`
+    : 'https://antigravity-turkce-ogreniyorum.vercel.app/';
+
+  const resp = await fetch(`${getApiBaseUrl()}/api/auth?action=forgot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier: idRaw, redirectTo })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || 'Şifre sıfırlama e-postası gönderilemedi.');
+  }
+  return data.message || 'Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.';
+}
+
+export async function confirmPasswordReset({ recoveryToken, newPassword, newPasswordConfirm }) {
+  if (!recoveryToken) {
+    throw new Error('Geçersiz veya süresi dolmuş sıfırlama bağlantısı.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('Yeni şifre en az 6 karakter olmalıdır.');
+  }
+  if (newPassword !== newPasswordConfirm) {
+    throw new Error('Yeni şifre ve şifre tekrarı eşleşmiyor.');
+  }
+
+  const resp = await fetch(`${getApiBaseUrl()}/api/auth?action=reset_confirm`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${recoveryToken}`
+    },
+    body: JSON.stringify({ newPassword, newPasswordConfirm })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || 'Şifre sıfırlama tamamlanamadı.');
+  }
+  return data.message || 'Şifreniz başarıyla güncellendi.';
+}

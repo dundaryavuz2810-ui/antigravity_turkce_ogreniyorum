@@ -1,14 +1,19 @@
-import { appState, escapeHtml, renderAvatarHtml, showToast } from './state.js';
+import { appState, renderAvatarHtml, showToast } from './state.js';
 import {
   loginStudent,
   registerStudent,
-  processAvatarFile
+  processAvatarFile,
+  requestPasswordReset,
+  confirmPasswordReset
 } from '../services/authService.js';
 
 let pendingAvatarDataUrl = '';
 
 export function renderAuth(container, onAuthenticated) {
-  const isRegister = appState.authTab === 'register';
+  const mode = appState.authTab || 'login';
+  const isRegister = mode === 'register';
+  const isForgot = mode === 'forgot';
+  const isReset = mode === 'reset';
 
   container.innerHTML = `
     <div class="auth-page">
@@ -21,16 +26,18 @@ export function renderAuth(container, onAuthenticated) {
           </div>
         </div>
 
-        <div class="tab-row" role="tablist" style="margin-bottom:1rem;">
-          <button type="button" id="tab-login" class="tab-pill ${!isRegister ? 'active' : ''}" role="tab" aria-selected="${!isRegister}">
-            Giriş Yap
-          </button>
-          <button type="button" id="tab-register" class="tab-pill ${isRegister ? 'active' : ''}" role="tab" aria-selected="${isRegister}">
-            Yeni Hesap Oluştur
-          </button>
-        </div>
+        ${!isForgot && !isReset ? `
+          <div class="tab-row" role="tablist" style="margin-bottom:1rem;">
+            <button type="button" id="tab-login" class="tab-pill ${!isRegister ? 'active' : ''}" role="tab" aria-selected="${!isRegister}">
+              Giriş Yap
+            </button>
+            <button type="button" id="tab-register" class="tab-pill ${isRegister ? 'active' : ''}" role="tab" aria-selected="${isRegister}">
+              Yeni Hesap Oluştur
+            </button>
+          </div>
+        ` : ''}
 
-        ${isRegister ? renderRegisterForm() : renderLoginForm()}
+        ${isReset ? renderResetForm() : isForgot ? renderForgotForm() : isRegister ? renderRegisterForm() : renderLoginForm()}
 
         <div style="margin-top:1rem; padding-top:0.75rem; border-top:1px solid var(--border); font-size:0.78rem; color:var(--text-muted);">
           <div>• ☁️ Hesaplar ve ilerleme verileri bulut veritabanında saklanır; aynı kullanıcı adı ve şifreyle tüm cihazlardan giriş yapabilirsiniz.</div>
@@ -50,7 +57,18 @@ export function renderAuth(container, onAuthenticated) {
     renderAuth(container, onAuthenticated);
   });
 
-  if (!isRegister) {
+  document.getElementById('btn-goto-forgot')?.addEventListener('click', () => {
+    appState.authTab = 'forgot';
+    renderAuth(container, onAuthenticated);
+  });
+
+  document.getElementById('btn-back-to-login')?.addEventListener('click', () => {
+    appState.recoveryToken = '';
+    appState.authTab = 'login';
+    renderAuth(container, onAuthenticated);
+  });
+
+  if (mode === 'login') {
     const form = document.getElementById('login-form');
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -68,6 +86,52 @@ export function renderAuth(container, onAuthenticated) {
         onAuthenticated(user);
       } catch (err) {
         errBox.textContent = err.message || 'Giriş yapılamadı.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  } else if (mode === 'forgot') {
+    const form = document.getElementById('forgot-form');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('auth-error');
+      const okBox = document.getElementById('auth-success');
+      const btn = document.getElementById('forgot-submit');
+      errBox.textContent = '';
+      if (okBox) okBox.textContent = '';
+      btn.disabled = true;
+      try {
+        const msg = await requestPasswordReset({
+          identifier: document.getElementById('forgot-identifier').value
+        });
+        if (okBox) okBox.textContent = msg;
+        showToast('Sıfırlama bağlantısı e-posta adresinize gönderildi.', 'success');
+      } catch (err) {
+        errBox.textContent = err.message || 'E-posta gönderilemedi.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  } else if (mode === 'reset') {
+    const form = document.getElementById('reset-form');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('auth-error');
+      const btn = document.getElementById('reset-submit');
+      errBox.textContent = '';
+      btn.disabled = true;
+      try {
+        const msg = await confirmPasswordReset({
+          recoveryToken: appState.recoveryToken,
+          newPassword: document.getElementById('reset-password').value,
+          newPasswordConfirm: document.getElementById('reset-password-confirm').value
+        });
+        appState.recoveryToken = '';
+        appState.authTab = 'login';
+        showToast(msg, 'success', 6000);
+        renderAuth(container, onAuthenticated);
+      } catch (err) {
+        errBox.textContent = err.message || 'Şifre sıfırlanamadı.';
       } finally {
         btn.disabled = false;
       }
@@ -136,6 +200,52 @@ function renderLoginForm() {
       </div>
       <p id="auth-error" style="color:var(--danger); font-size:0.86rem; font-weight:600; min-height:1.25rem; margin:0.25rem 0 0.65rem;"></p>
       <button id="login-submit" type="submit" class="btn btn-primary" style="width:100%;">Giriş Yap</button>
+      <div style="text-align:right; margin-top:0.6rem;">
+        <button type="button" id="btn-goto-forgot" style="background:none; border:none; color:var(--primary); font-weight:600; font-size:0.86rem; cursor:pointer; padding:0.25rem;">
+          Şifremi Unuttum
+        </button>
+      </div>
+    </form>
+  `;
+}
+
+function renderForgotForm() {
+  return `
+    <form id="forgot-form" novalidate>
+      <h2 class="section-title" style="margin-bottom:0.35rem;">Şifre Sıfırlama</h2>
+      <p class="muted" style="margin:0 0 0.9rem;">
+        Kullanıcı adınızı veya kayıtlı e-posta adresinizi yazın; şifrenizi sıfırlamanız için e-posta gönderelim.
+      </p>
+      <div class="form-group">
+        <label class="form-label" for="forgot-identifier">Kullanıcı Adı veya E-posta</label>
+        <input id="forgot-identifier" class="input" type="text" autocomplete="username" placeholder="ör. ayseyilmaz veya ayse@ornek.com" required />
+      </div>
+      <p id="auth-error" style="color:var(--danger); font-size:0.86rem; font-weight:600; min-height:1.1rem; margin:0.2rem 0;"></p>
+      <p id="auth-success" style="color:var(--success); font-size:0.86rem; font-weight:600; min-height:1.1rem; margin:0.2rem 0 0.65rem;"></p>
+      <button id="forgot-submit" type="submit" class="btn btn-primary" style="width:100%;">Sıfırlama Bağlantısı Gönder</button>
+      <button type="button" id="btn-back-to-login" class="btn btn-outline" style="width:100%; margin-top:0.55rem;">← Giriş Ekranına Dön</button>
+    </form>
+  `;
+}
+
+function renderResetForm() {
+  return `
+    <form id="reset-form" novalidate>
+      <h2 class="section-title" style="margin-bottom:0.35rem;">Yeni Şifre Belirle</h2>
+      <p class="muted" style="margin:0 0 0.9rem;">
+        Hesabınız için en az 6 karakterden oluşan yeni bir şifre belirleyin.
+      </p>
+      <div class="form-group">
+        <label class="form-label" for="reset-password">Yeni Şifre</label>
+        <input id="reset-password" class="input" type="password" autocomplete="new-password" placeholder="En az 6 karakter" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="reset-password-confirm">Yeni Şifre Tekrarı</label>
+        <input id="reset-password-confirm" class="input" type="password" autocomplete="new-password" placeholder="Yeni şifreyi tekrarlayın" required />
+      </div>
+      <p id="auth-error" style="color:var(--danger); font-size:0.86rem; font-weight:600; min-height:1.25rem; margin:0.25rem 0 0.65rem;"></p>
+      <button id="reset-submit" type="submit" class="btn btn-primary" style="width:100%;">Yeni Şifremi Kaydet</button>
+      <button type="button" id="btn-back-to-login" class="btn btn-outline" style="width:100%; margin-top:0.55rem;">← Vazgeç ve Girişe Dön</button>
     </form>
   `;
 }
