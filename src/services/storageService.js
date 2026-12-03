@@ -3,6 +3,17 @@ import { DAILY_BUCKETS } from '../data/categories.js';
 export const LEGACY_STORE_KEY = 'turkce_ogreniyorum_html_v1';
 export const ACCOUNTS_KEY = 'turkce_ogreniyorum_auth_accounts_v2';
 export const SESSION_KEY = 'turkce_ogreniyorum_session_v2';
+const CLOUD_FALLBACK_ORIGIN = 'https://antigravity-turkce-ogreniyorum.vercel.app';
+
+export function getApiBaseUrl() {
+  if (typeof window === 'undefined') return '';
+  const { protocol, hostname } = window.location;
+  if (hostname.endsWith('.vercel.app')) return '';
+  if (protocol === 'capacitor:' || protocol === 'file:' || hostname === 'localhost' || hostname === '127.0.0.1') {
+    return CLOUD_FALLBACK_ORIGIN;
+  }
+  return '';
+}
 
 export function getUserProgressKey(userId) {
   return `turkce_ogreniyorum_user_${userId}_v2`;
@@ -36,7 +47,7 @@ export function createEmptyDailyBuckets() {
   };
 }
 
-export function createDefaultProgress(preferredLevel = 'A1') {
+export function createDefaultProgress(preferredLevel = 'B1') {
   const today = getLocalDateKey();
   return {
     currentLevel: preferredLevel,
@@ -85,19 +96,43 @@ export function normalizeDailyRollover(progress) {
   return progress;
 }
 
-export function loadUserProgress(userId, preferredLevel = 'A1') {
+export function mergeCloudProgress(cloudRaw, preferredLevel = 'B1') {
+  const base = createDefaultProgress(preferredLevel);
+  if (!cloudRaw || typeof cloudRaw !== 'object' || Object.keys(cloudRaw).length === 0) {
+    return base;
+  }
+  return normalizeDailyRollover({ ...base, ...cloudRaw });
+}
+
+export function loadUserProgress(userId, preferredLevel = 'B1') {
   if (!userId) return createDefaultProgress(preferredLevel);
   try {
     const raw = localStorage.getItem(getUserProgressKey(userId));
     if (!raw) return createDefaultProgress(preferredLevel);
     const parsed = JSON.parse(raw);
-    const merged = {
-      ...createDefaultProgress(preferredLevel),
-      ...parsed
-    };
-    return normalizeDailyRollover(merged);
+    return normalizeDailyRollover({ ...createDefaultProgress(preferredLevel), ...parsed });
   } catch {
     return createDefaultProgress(preferredLevel);
+  }
+}
+
+let cloudSyncTimer = null;
+
+export async function pushProgressToCloud(progress) {
+  const session = readSession();
+  if (!session?.accessToken || !progress) return false;
+  try {
+    const resp = await fetch(`${getApiBaseUrl()}/api/progress`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.accessToken}`
+      },
+      body: JSON.stringify({ progress })
+    });
+    return resp.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -106,7 +141,15 @@ export function saveUserProgress(userId, progress) {
   try {
     localStorage.setItem(getUserProgressKey(userId), JSON.stringify(progress));
   } catch (err) {
-    console.warn('Öğrenci ilerlemesi kaydedilemedi:', err?.message || err);
+    console.warn('Yerel ilerleme kaydedilemedi:', err?.message || err);
+  }
+
+  const session = readSession();
+  if (session?.accessToken) {
+    if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = window.setTimeout(() => {
+      pushProgressToCloud(progress);
+    }, 1200);
   }
 }
 

@@ -1,8 +1,9 @@
 import { appState, showToast } from './app/state.js';
-import { getCurrentUser, logoutStudent } from './services/authService.js';
+import { getCurrentUser, logoutStudent, syncSessionFromCloud } from './services/authService.js';
 import {
   loadUserProgress,
   saveUserProgress,
+  pushProgressToCloud,
   inspectLegacyData,
   importLegacyIntoProgress,
   clearLegacyData
@@ -265,9 +266,22 @@ function setupOfflineAndPwa() {
 
 async function bootstrap() {
   setupOfflineAndPwa();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && appState.user && appState.progress) {
+      pushProgressToCloud(appState.progress);
+    }
+  });
+
   const existingUser = getCurrentUser();
   if (existingUser) {
     initializeUserSession(existingUser);
+    syncSessionFromCloud().then((synced) => {
+      if (synced?.user && synced?.progress) {
+        appState.user = synced.user;
+        appState.progress = synced.progress;
+        renderApp();
+      }
+    });
   } else {
     renderApp();
   }

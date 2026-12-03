@@ -2,15 +2,13 @@ import { appState, escapeHtml, renderAvatarHtml, showToast } from './state.js';
 import {
   loginStudent,
   registerStudent,
-  processAvatarFile,
-  getSupabaseConfig
+  processAvatarFile
 } from '../services/authService.js';
 
 let pendingAvatarDataUrl = '';
 
 export function renderAuth(container, onAuthenticated) {
   const isRegister = appState.authTab === 'register';
-  const sbConfigured = Boolean(getSupabaseConfig());
 
   container.innerHTML = `
     <div class="auth-page">
@@ -35,8 +33,8 @@ export function renderAuth(container, onAuthenticated) {
         ${isRegister ? renderRegisterForm() : renderLoginForm()}
 
         <div style="margin-top:1rem; padding-top:0.75rem; border-top:1px solid var(--border); font-size:0.78rem; color:var(--text-muted);">
-          <div>• Her öğrencinin sınav, kelime, konuşma ve çalışma süresi verileri hesabına özel saklanır.</div>
-          <div>• Şifreler hiçbir zaman düz metin olarak saklanmaz (PBKDF2 özetleme${sbConfigured ? ' + Supabase Auth aktif' : ''}).</div>
+          <div>• ☁️ Hesaplar ve ilerleme verileri bulut veritabanında saklanır; aynı kullanıcı adı ve şifreyle tüm cihazlardan giriş yapabilirsiniz.</div>
+          <div>• Şifreler hiçbir zaman düz metin olarak saklanmaz (Supabase Auth güvenli doğrulama).</div>
         </div>
       </div>
     </div>

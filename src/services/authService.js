@@ -1,8 +1,13 @@
 import {
+  getApiBaseUrl,
   readAccounts,
   writeAccounts,
   readSession,
-  writeSession
+  writeSession,
+  loadUserProgress,
+  saveUserProgress,
+  mergeCloudProgress,
+  createDefaultProgress
 } from './storageService.js';
 
 const PBKDF2_ITERATIONS = 120000;
@@ -51,19 +56,6 @@ async function verifyPassword(password, record) {
   return diff === 0;
 }
 
-export function getSupabaseConfig() {
-  try {
-    const metaEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
-    const winCfg = typeof window !== 'undefined' && window.__SUPABASE_CONFIG__ ? window.__SUPABASE_CONFIG__ : {};
-    const url = winCfg.url || metaEnv.VITE_SUPABASE_URL || '';
-    const anonKey = winCfg.anonKey || metaEnv.VITE_SUPABASE_ANON_KEY || '';
-    if (url && anonKey) return { url: url.replace(/\/$/, ''), anonKey };
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
 export async function processAvatarFile(file) {
   if (!file) return '';
   if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
@@ -90,7 +82,7 @@ export async function processAvatarFile(file) {
         const sy = Math.max(0, (img.height - minSide) / 2);
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
         try {
-          resolve(canvas.toDataURL('image/webp', 0.86));
+          resolve(canvas.toDataURL('image/webp', 0.84));
         } catch {
           resolve(canvas.toDataURL('image/png'));
         }
@@ -99,15 +91,6 @@ export async function processAvatarFile(file) {
     };
     reader.readAsDataURL(file);
   });
-}
-
-export function getCurrentUser() {
-  const session = readSession();
-  if (!session?.userId) return null;
-  const accounts = readAccounts();
-  const acc = accounts.find((a) => a.id === session.userId);
-  if (!acc) return null;
-  return sanitizePublicUser(acc);
 }
 
 function sanitizePublicUser(acc) {
@@ -119,8 +102,66 @@ function sanitizePublicUser(acc) {
     email: acc.email,
     avatarDataUrl: acc.avatarDataUrl || '',
     createdAt: acc.createdAt,
-    authProvider: acc.authProvider || 'local-pbkdf2'
+    authProvider: acc.authProvider || 'supabase-cloud'
   };
+}
+
+export function getCurrentUser() {
+  const session = readSession();
+  if (!session?.userId) return null;
+  if (session.userSnapshot) return session.userSnapshot;
+  const accounts = readAccounts();
+  const acc = accounts.find((a) => a.id === session.userId);
+  return acc ? sanitizePublicUser(acc) : null;
+}
+
+export async function syncSessionFromCloud() {
+  const session = readSession();
+  if (!session?.accessToken) return null;
+  const base = getApiBaseUrl();
+
+  const tryFetchMe = async (token) => {
+    return fetch(`${base}/api/auth?action=me`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  };
+
+  try {
+    let resp = await tryFetchMe(session.accessToken);
+    if (resp.status === 401 && session.refreshToken) {
+      const refResp = await fetch(`${base}/api/auth?action=refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: session.refreshToken })
+      });
+      if (refResp.ok) {
+        const refData = await refResp.json();
+        session.accessToken = refData.accessToken;
+        session.refreshToken = refData.refreshToken;
+        writeSession(session);
+        resp = await tryFetchMe(session.accessToken);
+      }
+    }
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!data?.user?.id) return null;
+
+    session.userSnapshot = data.user;
+    writeSession(session);
+    const mergedProgress = mergeCloudProgress(data.progress);
+    saveUserProgressLocalOnly(data.user.id, mergedProgress);
+    return { user: data.user, progress: mergedProgress };
+  } catch {
+    return null;
+  }
+}
+
+function saveUserProgressLocalOnly(userId, progress) {
+  try {
+    localStorage.setItem(`turkce_ogreniyorum_user_${userId}_v2`, JSON.stringify(progress));
+  } catch {
+    // ignore
+  }
 }
 
 export async function registerStudent({
@@ -130,7 +171,8 @@ export async function registerStudent({
   email,
   password,
   passwordConfirm,
-  avatarDataUrl = ''
+  avatarDataUrl = '',
+  initialProgress = null
 }) {
   const fName = String(firstName || '').trim();
   const lName = String(lastName || '').trim();
@@ -151,60 +193,46 @@ export async function registerStudent({
     throw new Error('Şifre ve şifre tekrarı birbiriyle eşleşmiyor.');
   }
 
-  const accounts = readAccounts();
-  const uLow = uName.toLowerCase();
-  if (accounts.some((a) => a.username.toLowerCase() === uLow)) {
-    throw new Error('Bu kullanıcı adı başka bir öğrenci tarafından kullanılıyor.');
-  }
-  if (accounts.some((a) => a.email.toLowerCase() === mail)) {
-    throw new Error('Bu e-posta adresi ile daha önce hesap oluşturulmuş.');
-  }
+  const starterProgress = initialProgress || createDefaultProgress('B1');
 
-  const sb = getSupabaseConfig();
-  let remoteUserId = null;
-  if (sb) {
-    try {
-      const resp = await fetch(`${sb.url}/auth/v1/signup`, {
-        method: 'POST',
-        headers: {
-          apikey: sb.anonKey,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          email: mail,
-          password,
-          data: { first_name: fName, last_name: lName, username: uName }
-        })
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        remoteUserId = data?.user?.id || null;
+  try {
+    const resp = await fetch(`${getApiBaseUrl()}/api/auth?action=register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        firstName: fName,
+        lastName: lName,
+        username: uName,
+        email: mail,
+        password,
+        passwordConfirm,
+        avatarDataUrl,
+        initialProgress: starterProgress
+      })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      if (resp.status >= 400 && resp.status < 500) {
+        throw new Error(data.error || 'Kayıt tamamlanamadı.');
       }
-    } catch {
-      // Ağ yoksa yerel güvenli kimlik doğrulama devam eder
+      throw new Error('SERVER_UNAVAILABLE');
     }
+
+    writeSession({
+      userId: data.user.id,
+      accessToken: data.accessToken,
+      refreshToken: data.refreshToken,
+      userSnapshot: data.user,
+      signedInAt: new Date().toISOString()
+    });
+    saveUserProgressLocalOnly(data.user.id, mergeCloudProgress(data.progress || starterProgress));
+    return data.user;
+  } catch (err) {
+    if (err.message !== 'SERVER_UNAVAILABLE' && err.name !== 'TypeError') {
+      throw err;
+    }
+    throw new Error('Bulut veritabanına şu anda ulaşılamıyor. İnternet bağlantınızı kontrol edip tekrar deneyin.');
   }
-
-  const creds = await hashPassword(password);
-  const newId = remoteUserId || (crypto.randomUUID ? crypto.randomUUID() : `stu-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  const newAccount = {
-    id: newId,
-    firstName: fName,
-    lastName: lName,
-    username: uName,
-    email: mail,
-    avatarDataUrl,
-    passwordHash: creds.hash,
-    passwordSalt: creds.salt,
-    iterations: creds.iterations,
-    authProvider: remoteUserId ? 'supabase+local' : 'local-pbkdf2',
-    createdAt: new Date().toISOString()
-  };
-
-  accounts.push(newAccount);
-  writeAccounts(accounts);
-  writeSession({ userId: newAccount.id, signedInAt: new Date().toISOString() });
-  return sanitizePublicUser(newAccount);
 }
 
 export async function loginStudent({ identifier, password }) {
@@ -213,20 +241,77 @@ export async function loginStudent({ identifier, password }) {
     throw new Error('Kullanıcı adı/e-posta ve şifre alanlarını doldurun.');
   }
 
-  const accounts = readAccounts();
-  const matched = accounts.find(
-    (a) => a.username.toLowerCase() === idRaw || a.email.toLowerCase() === idRaw
-  );
-  if (!matched) {
-    throw new Error('Girdiğiniz bilgilerle eşleşen bir öğrenci hesabı bulunamadı.');
-  }
-  const ok = await verifyPassword(password, matched);
-  if (!ok) {
-    throw new Error('Şifre hatalı. Lütfen tekrar deneyin.');
+  const base = getApiBaseUrl();
+  let cloudResult = null;
+  let cloudError = null;
+  let networkFailed = false;
+
+  try {
+    const resp = await fetch(`${base}/api/auth?action=login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: idRaw, password })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data?.user?.id) {
+      cloudResult = data;
+    } else if (resp.status >= 500) {
+      networkFailed = true;
+    } else {
+      cloudError = data.error || 'Kullanıcı adı/e-posta veya şifre hatalı.';
+    }
+  } catch {
+    networkFailed = true;
   }
 
-  writeSession({ userId: matched.id, signedInAt: new Date().toISOString() });
-  return sanitizePublicUser(matched);
+  if (cloudResult) {
+    writeSession({
+      userId: cloudResult.user.id,
+      accessToken: cloudResult.accessToken,
+      refreshToken: cloudResult.refreshToken,
+      userSnapshot: cloudResult.user,
+      signedInAt: new Date().toISOString()
+    });
+    saveUserProgressLocalOnly(cloudResult.user.id, mergeCloudProgress(cloudResult.progress));
+    return cloudResult.user;
+  }
+
+  // Bu PC'de daha önce oluşturulmuş yerel PBKDF2 hesabı varsa otomatik olarak bulut veritabanına taşı
+  const accounts = readAccounts();
+  const localMatched = accounts.find(
+    (a) => a.username.toLowerCase() === idRaw || a.email.toLowerCase() === idRaw
+  );
+  if (localMatched) {
+    const ok = await verifyPassword(password, localMatched);
+    if (ok) {
+      if (!networkFailed) {
+        try {
+          const oldProgress = loadUserProgress(localMatched.id, 'B1');
+          const migratedUser = await registerStudent({
+            firstName: localMatched.firstName,
+            lastName: localMatched.lastName,
+            username: localMatched.username,
+            email: localMatched.email,
+            password,
+            passwordConfirm: password,
+            avatarDataUrl: localMatched.avatarDataUrl || '',
+            initialProgress: oldProgress
+          });
+          return migratedUser;
+        } catch {
+          // Zaten taşınmışsa veya geçici hata varsa aşağıdan devam
+        }
+      }
+      const pub = sanitizePublicUser(localMatched);
+      writeSession({ userId: localMatched.id, userSnapshot: pub, signedInAt: new Date().toISOString() });
+      return pub;
+    }
+  }
+
+  if (networkFailed) {
+    throw new Error('İnternet bağlantısı veya sunucu yanıtı alınamadı.');
+  }
+  throw new Error(cloudError || 'Girdiğiniz bilgilerle eşleşen bir öğrenci hesabı bulunamadı.');
 }
 
 export function logoutStudent() {
@@ -234,14 +319,32 @@ export function logoutStudent() {
 }
 
 export async function updateStudentProfile(userId, { firstName, lastName, avatarDataUrl }) {
-  const accounts = readAccounts();
-  const idx = accounts.findIndex((a) => a.id === userId);
-  if (idx === -1) throw new Error('Aktif öğrenci hesabı bulunamadı.');
-
   const fName = String(firstName || '').trim();
   const lName = String(lastName || '').trim();
   if (!fName || !lName) throw new Error('Ad ve soyad boş bırakılamaz.');
 
+  const session = readSession();
+  if (session?.accessToken) {
+    const resp = await fetch(`${getApiBaseUrl()}/api/auth?action=profile`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.accessToken}`
+      },
+      body: JSON.stringify({ firstName: fName, lastName: lName, avatarDataUrl })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || 'Profil güncellenemedi.');
+    }
+    session.userSnapshot = data.user;
+    writeSession(session);
+    return data.user;
+  }
+
+  const accounts = readAccounts();
+  const idx = accounts.findIndex((a) => a.id === userId);
+  if (idx === -1) throw new Error('Aktif öğrenci hesabı bulunamadı.');
   accounts[idx] = {
     ...accounts[idx],
     firstName: fName,
@@ -253,12 +356,6 @@ export async function updateStudentProfile(userId, { firstName, lastName, avatar
 }
 
 export async function changeStudentPassword(userId, { currentPassword, newPassword, newPasswordConfirm }) {
-  const accounts = readAccounts();
-  const idx = accounts.findIndex((a) => a.id === userId);
-  if (idx === -1) throw new Error('Aktif öğrenci hesabı bulunamadı.');
-
-  const ok = await verifyPassword(currentPassword, accounts[idx]);
-  if (!ok) throw new Error('Mevcut şifreniz doğrulanamadı.');
   if (!newPassword || newPassword.length < 6) {
     throw new Error('Yeni şifre en az 6 karakter olmalıdır.');
   }
@@ -266,6 +363,29 @@ export async function changeStudentPassword(userId, { currentPassword, newPasswo
     throw new Error('Yeni şifre ve şifre tekrarı eşleşmiyor.');
   }
 
+  const session = readSession();
+  if (session?.accessToken) {
+    const resp = await fetch(`${getApiBaseUrl()}/api/auth?action=password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.accessToken}`
+      },
+      body: JSON.stringify({ currentPassword, newPassword, newPasswordConfirm })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || 'Şifre güncellenemedi.');
+    }
+    return;
+  }
+
+  const accounts = readAccounts();
+  const idx = accounts.findIndex((a) => a.id === userId);
+  if (idx === -1) throw new Error('Aktif öğrenci hesabı bulunamadı.');
+
+  const ok = await verifyPassword(currentPassword, accounts[idx]);
+  if (!ok) throw new Error('Mevcut şifreniz doğrulanamadı.');
   const creds = await hashPassword(newPassword);
   accounts[idx].passwordHash = creds.hash;
   accounts[idx].passwordSalt = creds.salt;
