@@ -62,8 +62,7 @@ export function renderExams() {
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.75rem;">
         <div>
           <span class="badge badge-primary">10.000 Doğrulanmış Soru Havuzu</span>
-          <h2 class="section-title" style="margin-top:0.35rem;">Sınav Merkezi</h2>
-          <p class="muted" style="margin:0;">A1 (1.000), A2 (1.000), B1 (3.000) ve B2 (5.000) sorularından tekrar etmeyen akıllı seçki.</p>
+          <h2 class="section-title" style="margin-top:0.35rem; margin-bottom:0;">Sınav Merkezi</h2>
         </div>
         ${report ? `
           <div style="font-size:0.82rem; color:var(--text-muted); text-align:right;">

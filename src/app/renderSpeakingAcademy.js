@@ -40,11 +40,7 @@ export function renderSpeakingAcademy() {
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.75rem;">
         <div>
           <span class="badge badge-primary">Konuşma Akademisi</span>
-          <h2 class="section-title" style="margin-top:0.35rem;">Türkçeyi Akıcı Konuşma Sistemi</h2>
-          <p class="muted" style="margin:0;">
-            15 günlük senaryo, sesli yanıt geri bildirimi, çok turlu diyalog ve telaffuz çalışmaları.
-            ${sttReady ? '🎙️ Mikrofon konuşma tanıma hazır.' : '⌨️ Tarayıcınızda mikrofon tanıma kapalı; metin girişiyle devam edebilirsiniz.'}
-          </p>
+          <h2 class="section-title" style="margin-top:0.35rem; margin-bottom:0;">Türkçeyi Akıcı Konuşma Sistemi</h2>
         </div>
       </div>
 

@@ -13,11 +13,7 @@ export function renderListening() {
   return `
     <div class="card">
       <span class="badge badge-primary">Dinleme ve Anlama Atölyesi</span>
-      <h2 class="section-title" style="margin-top:0.35rem;">Seviyelere Göre Türkçe Dinleme Kayıtları</h2>
-      <p class="muted" style="margin:0;">
-        Günlük diyaloglar, haber bültenleri, röportajlar, hikâyeler ve B2 akademik konuşmalar.
-        ${ttsOk ? '🔊 Seslendirme cihazınızın Türkçe konuşma sentezleyicisi ile çalışır.' : 'ℹ️ Cihazınız ses sentezini desteklemediği için döküm metninden takip edebilirsiniz.'}
-      </p>
+      <h2 class="section-title" style="margin-top:0.35rem; margin-bottom:0;">Seviyelere Göre Türkçe Dinleme Kayıtları</h2>
     </div>
 
     <div class="grid-2">

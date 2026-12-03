@@ -8,15 +8,13 @@ export function renderVocab() {
   const filter = appState.vocabLevelFilter;
   const statusMap = appState.progress?.vocabStatus || {};
   const list = filter === 'ALL' ? VOCAB_CARDS : VOCAB_CARDS.filter((w) => w.level === filter);
-  const learnedCount = VOCAB_CARDS.filter((w) => statusMap[w.id] === 'learned').length;
 
   return `
     <div class="card">
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.75rem;">
         <div>
           <span class="badge badge-primary">Günlük 15 Dakika Kelime Hedefi</span>
-          <h2 class="section-title" style="margin-top:0.35rem;">Kelime Kartları ve Örnek Cümleler</h2>
-          <p class="muted" style="margin:0;">Öğrenilen kelime sayısı: <strong>${learnedCount} / ${VOCAB_CARDS.length}</strong> (yalnızca sizin hesabınızda saklanır)</p>
+          <h2 class="section-title" style="margin-top:0.35rem; margin-bottom:0;">Kelime Kartları ve Örnek Cümleler</h2>
         </div>
         <div class="tab-row">
           <button type="button" class="tab-pill ${filter === 'ALL' ? 'active' : ''}" data-vocab-filter="ALL">Tümü</button>
