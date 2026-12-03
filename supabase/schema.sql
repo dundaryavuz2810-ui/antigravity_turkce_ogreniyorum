@@ -13,11 +13,19 @@ create table if not exists public.profiles (
   last_name text not null check (char_length(trim(last_name)) between 1 and 80),
   username text not null unique check (username ~ '^[a-zA-Z0-9_.-]{3,32}$'),
   email text not null unique,
+  birth_date text,
   avatar_url text,
-  preferred_level text not null default 'A1' check (preferred_level in ('A1', 'A2', 'B1', 'B2')),
+  preferred_level text not null default 'B1' check (preferred_level in ('A1', 'A2', 'B1', 'B2')),
+  reset_attempts integer not null default 0,
+  reset_locked_until timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.profiles
+  add column if not exists birth_date text,
+  add column if not exists reset_attempts integer not null default 0,
+  add column if not exists reset_locked_until timestamptz;
 
 alter table public.profiles enable row level security;
 
@@ -58,7 +66,7 @@ grant execute on function public.resolve_login_email(text) to anon, authenticate
 -- 2. Öğrenci İlerleme ve Günlük 60 Dakika Hedef Verisi
 create table if not exists public.student_progress (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  current_level text not null default 'A1' check (current_level in ('A1', 'A2', 'B1', 'B2')),
+  current_level text not null default 'B1' check (current_level in ('A1', 'A2', 'B1', 'B2')),
   daily_minutes_today integer not null default 0 check (daily_minutes_today >= 0),
   last_active_date date not null default current_date,
   daily_buckets jsonb not null default '{"vocab":0,"grammar":0,"listening_reading":0,"speaking":0}'::jsonb,
@@ -71,8 +79,12 @@ create table if not exists public.student_progress (
   listening_completed jsonb not null default '[]'::jsonb,
   reading_completed jsonb not null default '[]'::jsonb,
   speaking_completed jsonb not null default '[]'::jsonb,
+  progress jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.student_progress
+  add column if not exists progress jsonb not null default '{}'::jsonb;
 
 alter table public.student_progress enable row level security;
 

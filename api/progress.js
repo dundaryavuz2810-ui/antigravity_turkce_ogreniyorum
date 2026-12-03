@@ -77,13 +77,35 @@ function mergeServerProgress(existing, incoming) {
 
   const answeredIds = mergeArrays(a.answeredIds, b.answeredIds);
   const bNewer = String(b.updatedAt || '') >= String(a.updatedAt || '');
+  const aDate = String(a.lastActiveDate || '');
+  const bDate = String(b.lastActiveDate || '');
+  let lastActiveDate = aDate;
+  let dailyMinutesToday = 0;
+  if (aDate === bDate) {
+    lastActiveDate = aDate;
+    dailyMinutesToday = Math.max(
+      Number(a.dailyMinutesToday || 0),
+      Number(b.dailyMinutesToday || 0),
+      aDate ? Number(weeklyMinutes[aDate] || 0) : 0
+    );
+  } else if (bDate > aDate) {
+    lastActiveDate = bDate;
+    dailyMinutesToday = Math.max(Number(b.dailyMinutesToday || 0), Number(weeklyMinutes[bDate] || 0));
+  } else {
+    lastActiveDate = aDate;
+    dailyMinutesToday = Math.max(Number(a.dailyMinutesToday || 0), Number(weeklyMinutes[aDate] || 0));
+  }
+  const weeklySum = Object.values(weeklyMinutes).reduce((s, v) => s + Number(v || 0), 0);
+  const totalMinutes = Math.max(Number(a.totalMinutes || 0), Number(b.totalMinutes || 0), weeklySum);
 
   return {
     ...(bNewer ? a : b),
     ...(bNewer ? b : a),
+    ...(lastActiveDate ? { lastActiveDate } : {}),
+    dailyMinutesToday,
     dailyBuckets,
     weeklyMinutes,
-    totalMinutes: Math.max(Number(a.totalMinutes || 0), Number(b.totalMinutes || 0)),
+    totalMinutes,
     totalAnswered: Math.max(Number(a.totalAnswered || 0), Number(b.totalAnswered || 0), answeredIds.length),
     answeredIds,
     wrongQuestionIds: Array.from(wrongSet),
