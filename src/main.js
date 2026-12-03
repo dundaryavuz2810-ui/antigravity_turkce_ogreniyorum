@@ -234,16 +234,25 @@ function setupOfflineAndPwa() {
   window.addEventListener('offline', updateOfflineUi);
   updateOfflineUi();
 
-  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+  const isNativeCap = Boolean(window.Capacitor?.isNativePlatform?.());
+  if (!isNativeCap && 'serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    let reloadedOnSw = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!reloadedOnSw) {
+        reloadedOnSw = true;
+        window.location.reload();
+      }
+    });
     navigator.serviceWorker
       .register('./sw.js')
       .then((reg) => {
+        reg.update().catch(() => {});
         reg.addEventListener('updatefound', () => {
           const nw = reg.installing;
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              showToast('Yeni uygulama sürümü hazır! Güncellemek için sayfayı yenileyin.', 'info', 6000);
+              nw.postMessage({ type: 'SKIP_WAITING' });
             }
           });
         });

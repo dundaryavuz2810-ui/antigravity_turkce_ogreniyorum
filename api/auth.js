@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   setCors,
   getSupabaseServerConfig,
@@ -13,12 +14,25 @@ function mapPublicUser(row) {
     id: row.user_id,
     firstName: row.first_name,
     lastName: row.last_name,
-    username: row.username,
     email: row.email,
+    birthDate: row.birth_date || '',
     avatarDataUrl: row.avatar_url || '',
     createdAt: row.created_at,
     authProvider: 'supabase-cloud'
   };
+}
+
+function normTr(s) {
+  return String(s || '').trim().toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ');
+}
+
+function generateInternalUsername(email) {
+  const prefix = String(email || 'ogrenci')
+    .split('@')[0]
+    .replace(/[^a-zA-Z0-9_.-]/g, '')
+    .slice(0, 18) || 'ogrenci';
+  const suffix = crypto.randomBytes(3).toString('hex');
+  return `${prefix}_${suffix}`;
 }
 
 async function signInWithSupabasePassword(email, password) {
@@ -53,18 +67,26 @@ export default async function handler(req, res) {
     });
   }
 
+  let body = {};
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    try {
+      body = await parseJsonBody(req);
+    } catch {
+      return res.status(400).json({ error: 'Geçersiz JSON istek biçimi.' });
+    }
+  }
+
   try {
     await ensureSchema();
     const db = getPool();
     const { url, anonKey, serviceKey } = getSupabaseServerConfig();
 
-    // 1. Kayıt Ol
+    // 1. Kayıt Ol (Yalnızca Ad, Soyad, E-posta, Doğum Tarihi, Şifre, Fotoğraf)
     if (action === 'register' && req.method === 'POST') {
-      const body = await parseJsonBody(req);
       const firstName = String(body.firstName || '').trim();
       const lastName = String(body.lastName || '').trim();
-      const username = String(body.username || '').trim();
       const email = String(body.email || '').trim().toLowerCase();
+      const birthDate = String(body.birthDate || '').trim();
       const password = String(body.password || '');
       const passwordConfirm = String(body.passwordConfirm || '');
       const avatarDataUrl = String(body.avatarDataUrl || '');
@@ -72,11 +94,11 @@ export default async function handler(req, res) {
       if (!firstName || !lastName) {
         return res.status(400).json({ error: 'Ad ve soyad alanları zorunludur.' });
       }
-      if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) {
-        return res.status(400).json({ error: 'Kullanıcı adı 3-32 karakter olmalı ve yalnızca harf, rakam veya . _ - içermelidir.' });
-      }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ error: 'Geçerli bir e-posta adresi girin.' });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+        return res.status(400).json({ error: 'Lütfen geçerli bir doğum tarihi seçin.' });
       }
       if (password.length < 6) {
         return res.status(400).json({ error: 'Şifre en az 6 karakter olmalıdır.' });
@@ -89,17 +111,14 @@ export default async function handler(req, res) {
       }
 
       const existing = await db.query(
-        'SELECT username, email FROM public.profiles WHERE lower(username) = lower($1) OR lower(email) = lower($2) LIMIT 1',
-        [username, email]
+        'SELECT email FROM public.profiles WHERE lower(email) = lower($1) LIMIT 1',
+        [email]
       );
       if (existing.rows.length > 0) {
-        const hit = existing.rows[0];
-        if (hit.username.toLowerCase() === username.toLowerCase()) {
-          return res.status(409).json({ error: 'Bu kullanıcı adı başka bir öğrenci tarafından kullanılıyor.' });
-        }
-        return res.status(409).json({ error: 'Bu e-posta adresi ile daha önce hesap oluşturulmuş.' });
+        return res.status(409).json({ error: 'Bu e-posta adresi ile daha önce hesap oluşturulmuş. Lütfen giriş yapın.' });
       }
 
+      const internalUsername = generateInternalUsername(email);
       const createResp = await fetch(`${url}/auth/v1/admin/users`, {
         method: 'POST',
         headers: {
@@ -111,24 +130,28 @@ export default async function handler(req, res) {
           email,
           password,
           email_confirm: true,
-          user_metadata: { first_name: firstName, last_name: lastName, username }
+          user_metadata: {
+            first_name: firstName,
+            last_name: lastName,
+            birth_date: birthDate
+          }
         })
       });
       const createdAuth = await createResp.json().catch(() => ({}));
       if (!createResp.ok || !createdAuth?.id) {
         const msg = String(createdAuth?.msg || createdAuth?.message || '');
         if (/already|registered|exists/i.test(msg)) {
-          return res.status(409).json({ error: 'Bu e-posta adresi zaten kayıtlı.' });
+          return res.status(409).json({ error: 'Bu e-posta adresi zaten kayıtlı. Lütfen giriş yapın.' });
         }
         return res.status(400).json({ error: msg || 'Hesap oluşturulamadı.' });
       }
 
       const userId = createdAuth.id;
       const profRes = await db.query(
-        `INSERT INTO public.profiles (user_id, first_name, last_name, username, email, avatar_url)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING user_id, first_name, last_name, username, email, avatar_url, created_at`,
-        [userId, firstName, lastName, username, email, avatarDataUrl]
+        `INSERT INTO public.profiles (user_id, first_name, last_name, username, email, birth_date, avatar_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING user_id, first_name, last_name, email, birth_date, avatar_url, created_at`,
+        [userId, firstName, lastName, internalUsername, email, birthDate, avatarDataUrl]
       );
 
       const initialProgress = body.initialProgress && typeof body.initialProgress === 'object' ? body.initialProgress : null;
@@ -152,29 +175,28 @@ export default async function handler(req, res) {
       });
     }
 
-    // 2. Giriş Yap (Kullanıcı adı veya e-posta + şifre)
+    // 2. Giriş Yap (E-posta + Şifre; eski hesap uyumluluğu için kullanıcı adı araması da korunur)
     if (action === 'login' && req.method === 'POST') {
-      const body = await parseJsonBody(req);
-      const identifier = String(body.identifier || '').trim().toLowerCase();
+      const identifier = String(body.email || body.identifier || '').trim().toLowerCase();
       const password = String(body.password || '');
 
       if (!identifier || !password) {
-        return res.status(400).json({ error: 'Kullanıcı adı/e-posta ve şifre alanlarını doldurun.' });
+        return res.status(400).json({ error: 'E-posta adresi ve şifre alanlarını doldurun.' });
       }
 
       const profLookup = await db.query(
-        'SELECT user_id, first_name, last_name, username, email, avatar_url, created_at FROM public.profiles WHERE lower(username) = lower($1) OR lower(email) = lower($1) LIMIT 1',
+        'SELECT user_id, first_name, last_name, email, birth_date, avatar_url, created_at FROM public.profiles WHERE lower(email) = lower($1) OR lower(username) = lower($1) LIMIT 1',
         [identifier]
       );
 
-      let loginEmail = profLookup.rows[0]?.email || (identifier.includes('@') ? identifier : '');
+      const loginEmail = profLookup.rows[0]?.email || (identifier.includes('@') ? identifier : '');
       if (!loginEmail) {
-        return res.status(401).json({ error: 'Girdiğiniz bilgilerle eşleşen bir öğrenci hesabı bulunamadı.' });
+        return res.status(401).json({ error: 'Bu e-posta adresine ait bir öğrenci hesabı bulunamadı.' });
       }
 
       const loginRes = await signInWithSupabasePassword(loginEmail, password);
       if (!loginRes.ok || !loginRes.data?.user?.id) {
-        return res.status(401).json({ error: 'Kullanıcı adı/e-posta veya şifre hatalı.' });
+        return res.status(401).json({ error: 'E-posta adresi veya şifre hatalı.' });
       }
 
       const authUser = loginRes.data.user;
@@ -182,16 +204,17 @@ export default async function handler(req, res) {
       if (!profileRow) {
         const meta = authUser.user_metadata || {};
         const ins = await db.query(
-          `INSERT INTO public.profiles (user_id, first_name, last_name, username, email, avatar_url)
-           VALUES ($1, $2, $3, $4, $5, '')
+          `INSERT INTO public.profiles (user_id, first_name, last_name, username, email, birth_date, avatar_url)
+           VALUES ($1, $2, $3, $4, $5, $6, '')
            ON CONFLICT (user_id) DO UPDATE SET updated_at = now()
-           RETURNING user_id, first_name, last_name, username, email, avatar_url, created_at`,
+           RETURNING user_id, first_name, last_name, email, birth_date, avatar_url, created_at`,
           [
             authUser.id,
             meta.first_name || 'Öğrenci',
             meta.last_name || '',
-            meta.username || `ogrenci_${authUser.id.slice(0, 6)}`,
-            authUser.email
+            generateInternalUsername(authUser.email),
+            authUser.email,
+            meta.birth_date || ''
           ]
         );
         profileRow = ins.rows[0];
@@ -212,7 +235,6 @@ export default async function handler(req, res) {
 
     // 3. Oturum Yenile
     if (action === 'refresh' && req.method === 'POST') {
-      const body = await parseJsonBody(req);
       const refreshToken = String(body.refreshToken || '');
       if (!refreshToken) return res.status(400).json({ error: 'Oturum yenileme anahtarı eksik.' });
 
@@ -240,7 +262,7 @@ export default async function handler(req, res) {
       if (!authUser) return res.status(401).json({ error: 'Yetkisiz istek.' });
 
       const profRes = await db.query(
-        'SELECT user_id, first_name, last_name, username, email, avatar_url, created_at FROM public.profiles WHERE user_id = $1 LIMIT 1',
+        'SELECT user_id, first_name, last_name, email, birth_date, avatar_url, created_at FROM public.profiles WHERE user_id = $1 LIMIT 1',
         [authUser.id]
       );
       if (profRes.rows.length === 0) return res.status(404).json({ error: 'Profil bulunamadı.' });
@@ -259,32 +281,31 @@ export default async function handler(req, res) {
       const authUser = await verifyBearerUser(req);
       if (!authUser) return res.status(401).json({ error: 'Oturumunuz sona erdi, lütfen tekrar giriş yapın.' });
 
-      const body = await parseJsonBody(req);
       const firstName = String(body.firstName || '').trim();
       const lastName = String(body.lastName || '').trim();
+      const birthDate = body.birthDate !== undefined ? String(body.birthDate || '').trim() : undefined;
       if (!firstName || !lastName) {
         return res.status(400).json({ error: 'Ad ve soyad boş bırakılamaz.' });
+      }
+      if (birthDate !== undefined && birthDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+        return res.status(400).json({ error: 'Geçerli bir doğum tarihi girin.' });
       }
       const hasAvatar = body.avatarDataUrl !== undefined;
       if (hasAvatar && String(body.avatarDataUrl || '').length > 600000) {
         return res.status(400).json({ error: 'Profil fotoğrafı çok büyük.' });
       }
 
-      const upd = hasAvatar
-        ? await db.query(
-            `UPDATE public.profiles
-             SET first_name = $2, last_name = $3, avatar_url = $4, updated_at = now()
-             WHERE user_id = $1
-             RETURNING user_id, first_name, last_name, username, email, avatar_url, created_at`,
-            [authUser.id, firstName, lastName, String(body.avatarDataUrl || '')]
-          )
-        : await db.query(
-            `UPDATE public.profiles
-             SET first_name = $2, last_name = $3, updated_at = now()
-             WHERE user_id = $1
-             RETURNING user_id, first_name, last_name, username, email, avatar_url, created_at`,
-            [authUser.id, firstName, lastName]
-          );
+      const currentRes = await db.query('SELECT birth_date, avatar_url FROM public.profiles WHERE user_id = $1', [authUser.id]);
+      const nextBirth = birthDate !== undefined ? birthDate : (currentRes.rows[0]?.birth_date || '');
+      const nextAvatar = hasAvatar ? String(body.avatarDataUrl || '') : (currentRes.rows[0]?.avatar_url || '');
+
+      const upd = await db.query(
+        `UPDATE public.profiles
+         SET first_name = $2, last_name = $3, birth_date = $4, avatar_url = $5, updated_at = now()
+         WHERE user_id = $1
+         RETURNING user_id, first_name, last_name, email, birth_date, avatar_url, created_at`,
+        [authUser.id, firstName, lastName, nextBirth, nextAvatar]
+      );
 
       return res.status(200).json({ user: mapPublicUser(upd.rows[0]) });
     }
@@ -294,7 +315,6 @@ export default async function handler(req, res) {
       const authUser = await verifyBearerUser(req);
       if (!authUser) return res.status(401).json({ error: 'Oturumunuz sona erdi.' });
 
-      const body = await parseJsonBody(req);
       const currentPassword = String(body.currentPassword || '');
       const newPassword = String(body.newPassword || '');
       const newPasswordConfirm = String(body.newPasswordConfirm || '');
@@ -327,22 +347,94 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    // 7. Şifremi Unuttum (E-posta ile sıfırlama bağlantısı gönder)
+    // 7. Uygulama İçi Doğum Tarihi + Ad Soyad Doğrulaması ile Şifre Sıfırlama (E-posta beklemeden)
+    if (action === 'verify_reset' && req.method === 'POST') {
+      const email = String(body.email || '').trim().toLowerCase();
+      const firstName = normTr(body.firstName);
+      const lastName = normTr(body.lastName);
+      const birthDate = String(body.birthDate || '').trim();
+      const newPassword = String(body.newPassword || '');
+      const newPasswordConfirm = String(body.newPasswordConfirm || '');
+
+      if (!email || !firstName || !lastName || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+        return res.status(400).json({ error: 'E-posta, ad, soyad ve doğum tarihi alanlarının tümünü doldurun.' });
+      }
+      if (newPassword.length < 6) {
+        return res.status(400).json({ error: 'Yeni şifre en az 6 karakter olmalıdır.' });
+      }
+      if (newPassword !== newPasswordConfirm) {
+        return res.status(400).json({ error: 'Yeni şifre ve şifre tekrarı eşleşmiyor.' });
+      }
+
+      const profRes = await db.query(
+        'SELECT user_id, first_name, last_name, birth_date, reset_attempts, reset_locked_until FROM public.profiles WHERE lower(email) = lower($1) LIMIT 1',
+        [email]
+      );
+      if (profRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Bu e-posta adresine kayıtlı bir öğrenci hesabı bulunamadı.' });
+      }
+
+      const row = profRes.rows[0];
+      if (row.reset_locked_until && new Date(row.reset_locked_until) > new Date()) {
+        return res.status(429).json({ error: 'Çok fazla hatalı doğrulama denemesi yapıldı. Lütfen 15 dakika sonra tekrar deneyin.' });
+      }
+      if (!row.birth_date) {
+        return res.status(400).json({ error: 'Bu hesapta doğum tarihi kayıtlı değil; lütfen e-posta sıfırlama seçeneğini kullanın.' });
+      }
+
+      const isMatch =
+        normTr(row.first_name) === firstName &&
+        normTr(row.last_name) === lastName &&
+        row.birth_date === birthDate;
+
+      if (!isMatch) {
+        const nextAttempts = Number(row.reset_attempts || 0) + 1;
+        const lockUntil = nextAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+        await db.query(
+          'UPDATE public.profiles SET reset_attempts = $2, reset_locked_until = $3 WHERE user_id = $1',
+          [row.user_id, nextAttempts, lockUntil]
+        );
+        return res.status(401).json({ error: 'Girdiğiniz ad, soyad veya doğum tarihi hesap bilgileriyle eşleşmedi.' });
+      }
+
+      const updResp = await fetch(`${url}/auth/v1/admin/users/${row.user_id}`, {
+        method: 'PUT',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ password: newPassword })
+      });
+      if (!updResp.ok) {
+        return res.status(500).json({ error: 'Şifre güncellenemedi. Lütfen tekrar deneyin.' });
+      }
+
+      await db.query(
+        'UPDATE public.profiles SET reset_attempts = 0, reset_locked_until = NULL, updated_at = now() WHERE user_id = $1',
+        [row.user_id]
+      );
+
+      return res.status(200).json({
+        ok: true,
+        message: 'Kimlik doğrulandı ve şifreniz yenilendi. Şimdi yeni şifrenizle giriş yapabilirsiniz.'
+      });
+    }
+
+    // 8. İsteğe bağlı E-posta ile Sıfırlama Bağlantısı
     if (action === 'forgot' && req.method === 'POST') {
-      const body = await parseJsonBody(req);
-      const identifier = String(body.identifier || '').trim().toLowerCase();
+      const email = String(body.email || body.identifier || '').trim().toLowerCase();
       const redirectTo = String(body.redirectTo || 'https://antigravity-turkce-ogreniyorum.vercel.app/').trim();
-      if (!identifier) {
-        return res.status(400).json({ error: 'Kullanıcı adınızı veya kayıtlı e-posta adresinizi girin.' });
+      if (!email || !email.includes('@')) {
+        return res.status(400).json({ error: 'Geçerli bir e-posta adresi girin.' });
       }
 
       const profLookup = await db.query(
-        'SELECT email FROM public.profiles WHERE lower(username) = lower($1) OR lower(email) = lower($1) LIMIT 1',
-        [identifier]
+        'SELECT email FROM public.profiles WHERE lower(email) = lower($1) LIMIT 1',
+        [email]
       );
-      const targetEmail = profLookup.rows[0]?.email || (identifier.includes('@') ? identifier : '');
-      if (!targetEmail) {
-        return res.status(404).json({ error: 'Bu kullanıcı adıyla eşleşen kayıtlı bir hesap bulunamadı.' });
+      if (profLookup.rows.length === 0) {
+        return res.status(404).json({ error: 'Bu e-posta adresine kayıtlı bir öğrenci hesabı bulunamadı.' });
       }
 
       const recResp = await fetch(`${url}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`, {
@@ -351,32 +443,28 @@ export default async function handler(req, res) {
           apikey: anonKey,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ email: targetEmail })
+        body: JSON.stringify({ email: profLookup.rows[0].email })
       });
-      if (recResp.status === 429) {
-        return res.status(429).json({ error: 'E-posta gönderim sınırına ulaşıldı. Lütfen birkaç dakika bekleyip tekrar deneyin.' });
-      }
       if (!recResp.ok) {
-        const errData = await recResp.json().catch(() => ({}));
-        return res.status(400).json({ error: errData?.msg || errData?.message || 'Şifre sıfırlama e-postası gönderilemedi.' });
+        return res.status(400).json({
+          error: 'Otomatik e-posta şu an gönderilemedi (Supabase e-posta kotası veya ayar sınırı). Yukarıdaki "Doğum Tarihi ile Anında Sıfırla" yöntemini kullanabilirsiniz.'
+        });
       }
 
       return res.status(200).json({
         ok: true,
-        message: 'Şifre sıfırlama bağlantısı kayıtlı e-posta adresinize gönderildi. Gelen kutunuzu ve spam klasörünü kontrol edin.'
+        message: 'Şifre sıfırlama bağlantısı e-posta adresinize gönderildi. Gelmezse spam klasörünü kontrol edin veya doğum tarihiyle anında sıfırlayın.'
       });
     }
 
-    // 8. E-posta Bağlantısından Gelen Yeni Şifreyi Kaydet
+    // 9. E-posta Bağlantısından Gelen Yeni Şifreyi Kaydet
     if (action === 'reset_confirm' && req.method === 'POST') {
       const authUser = await verifyBearerUser(req);
       if (!authUser?.id) {
-        return res.status(401).json({ error: 'Sıfırlama bağlantısının süresi dolmuş veya geçersiz. Lütfen yeni bir bağlantı isteyin.' });
+        return res.status(401).json({ error: 'Sıfırlama bağlantısının süresi dolmuş veya geçersiz. Doğum tarihi ile anında sıfırlamayı kullanabilirsiniz.' });
       }
-      const body = await parseJsonBody(req);
       const newPassword = String(body.newPassword || '');
       const newPasswordConfirm = String(body.newPasswordConfirm || '');
-
       if (newPassword.length < 6) {
         return res.status(400).json({ error: 'Yeni şifre en az 6 karakter olmalıdır.' });
       }

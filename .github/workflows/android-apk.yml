@@ -54,9 +54,29 @@ jobs:
           CI=true npx cap add android
           npx cap sync android
 
-      - name: Mikrofon iznini AndroidManifest.xml icine ekle
+      - name: Mikrofon izni ve APK boyut kucultme (R8/Shrink) ayarla
         run: |
-          node -e "const fs=require('fs');const p='android/app/src/main/AndroidManifest.xml';let s=fs.readFileSync(p,'utf8');if(!s.includes('RECORD_AUDIO')){s=s.replace('</manifest>','    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n</manifest>');fs.writeFileSync(p,s);}"
+          node << 'EOF'
+            const fs = require('fs');
+            const mPath = 'android/app/src/main/AndroidManifest.xml';
+            let m = fs.readFileSync(mPath, 'utf8');
+            if (!m.includes('RECORD_AUDIO')) {
+              m = m.replace('</manifest>', '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n</manifest>');
+              fs.writeFileSync(mPath, m);
+            }
+            const gPath = 'android/app/build.gradle';
+            let g = fs.readFileSync(gPath, 'utf8');
+            if (!g.includes('resConfigs')) {
+              g = g.replace('defaultConfig {', 'defaultConfig {\n        resConfigs "tr", "en"');
+            }
+            if (!g.includes('minifyEnabled true')) {
+              g = g.replace('buildTypes {', 'buildTypes {\n        debug {\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"\n        }');
+            }
+            fs.writeFileSync(gPath, g);
+            const pPath = 'android/app/proguard-rules.pro';
+            const rules = '\n-keep class com.getcapacitor.** { *; }\n-keep class com.turkceogreniyorum.app.** { *; }\n-dontwarn org.apache.cordova.**\n';
+            fs.appendFileSync(pPath, rules);
+          EOF
 
       - name: Android APK derle (assembleDebug)
         working-directory: android

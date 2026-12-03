@@ -3,6 +3,7 @@ import {
   loginStudent,
   registerStudent,
   processAvatarFile,
+  verifyBirthDateAndResetPassword,
   requestPasswordReset,
   confirmPasswordReset
 } from '../services/authService.js';
@@ -22,7 +23,7 @@ export function renderAuth(container, onAuthenticated) {
           <div class="brand-logo" aria-hidden="true">TÖ</div>
           <div>
             <h1 class="brand-title" style="font-size:1.25rem;">Türkçe Öğreniyorum</h1>
-            <p class="brand-sub">Kişisel Öğrenci Hesabı ve Gelişim Platformu</p>
+            <p class="brand-sub">Web ve Mobil Ortak Öğrenci Hesabı</p>
           </div>
         </div>
 
@@ -40,8 +41,7 @@ export function renderAuth(container, onAuthenticated) {
         ${isReset ? renderResetForm() : isForgot ? renderForgotForm() : isRegister ? renderRegisterForm() : renderLoginForm()}
 
         <div style="margin-top:1rem; padding-top:0.75rem; border-top:1px solid var(--border); font-size:0.78rem; color:var(--text-muted);">
-          <div>• ☁️ Hesaplar ve ilerleme verileri bulut veritabanında saklanır; aynı kullanıcı adı ve şifreyle tüm cihazlardan giriş yapabilirsiniz.</div>
-          <div>• Şifreler hiçbir zaman düz metin olarak saklanmaz (Supabase Auth güvenli doğrulama).</div>
+          <div>• ☁️ Hesabınız ve tüm çalışma verileriniz bulut veritabanında saklanır; aynı e-posta ve şifreyle hem PC hem telefondan giriş yapabilirsiniz.</div>
         </div>
       </div>
     </div>
@@ -78,11 +78,11 @@ export function renderAuth(container, onAuthenticated) {
       btn.disabled = true;
       try {
         const user = await loginStudent({
-          identifier: document.getElementById('login-identifier').value,
+          email: document.getElementById('login-email').value,
           password: document.getElementById('login-password').value
         });
         pendingAvatarDataUrl = '';
-        showToast(`Tekrar hoş geldin, ${user.firstName}!`, 'success');
+        showToast(`Hoş geldin, ${user.firstName}!`, 'success');
         onAuthenticated(user);
       } catch (err) {
         errBox.textContent = err.message || 'Giriş yapılamadı.';
@@ -91,23 +91,46 @@ export function renderAuth(container, onAuthenticated) {
       }
     });
   } else if (mode === 'forgot') {
-    const form = document.getElementById('forgot-form');
-    form?.addEventListener('submit', async (e) => {
+    document.getElementById('verify-reset-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const errBox = document.getElementById('auth-error');
       const okBox = document.getElementById('auth-success');
-      const btn = document.getElementById('forgot-submit');
+      const btn = document.getElementById('verify-reset-submit');
       errBox.textContent = '';
       if (okBox) okBox.textContent = '';
       btn.disabled = true;
       try {
-        const msg = await requestPasswordReset({
-          identifier: document.getElementById('forgot-identifier').value
+        const msg = await verifyBirthDateAndResetPassword({
+          email: document.getElementById('vr-email').value,
+          firstName: document.getElementById('vr-first').value,
+          lastName: document.getElementById('vr-last').value,
+          birthDate: document.getElementById('vr-birth').value,
+          newPassword: document.getElementById('vr-new-pw').value,
+          newPasswordConfirm: document.getElementById('vr-new-pw2').value
         });
-        if (okBox) okBox.textContent = msg;
-        showToast('Sıfırlama bağlantısı e-posta adresinize gönderildi.', 'success');
+        showToast(msg, 'success', 6000);
+        appState.authTab = 'login';
+        renderAuth(container, onAuthenticated);
       } catch (err) {
-        errBox.textContent = err.message || 'E-posta gönderilemedi.';
+        errBox.textContent = err.message || 'Şifre yenilenemedi.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('email-forgot-btn')?.addEventListener('click', async () => {
+      const errBox = document.getElementById('auth-error');
+      const okBox = document.getElementById('auth-success');
+      const btn = document.getElementById('email-forgot-btn');
+      errBox.textContent = '';
+      if (okBox) okBox.textContent = '';
+      btn.disabled = true;
+      try {
+        const email = document.getElementById('vr-email').value;
+        const msg = await requestPasswordReset({ email });
+        if (okBox) okBox.textContent = msg;
+      } catch (err) {
+        errBox.textContent = err.message;
       } finally {
         btn.disabled = false;
       }
@@ -169,8 +192,8 @@ export function renderAuth(container, onAuthenticated) {
         const user = await registerStudent({
           firstName: document.getElementById('reg-first').value,
           lastName: document.getElementById('reg-last').value,
-          username: document.getElementById('reg-username').value,
           email: document.getElementById('reg-email').value,
+          birthDate: document.getElementById('reg-birth').value,
           password: document.getElementById('reg-password').value,
           passwordConfirm: document.getElementById('reg-password-confirm').value,
           avatarDataUrl: pendingAvatarDataUrl
@@ -191,8 +214,8 @@ function renderLoginForm() {
   return `
     <form id="login-form" novalidate>
       <div class="form-group">
-        <label class="form-label" for="login-identifier">Kullanıcı Adı veya E-posta</label>
-        <input id="login-identifier" class="input" type="text" autocomplete="username" placeholder="ör. ayseyilmaz veya ayse@ornek.com" required />
+        <label class="form-label" for="login-email">E-posta Adresi</label>
+        <input id="login-email" class="input" type="email" autocomplete="email" placeholder="ornek@posta.com" required />
       </div>
       <div class="form-group">
         <label class="form-label" for="login-password">Şifre</label>
@@ -211,19 +234,44 @@ function renderLoginForm() {
 
 function renderForgotForm() {
   return `
-    <form id="forgot-form" novalidate>
+    <form id="verify-reset-form" novalidate>
       <h2 class="section-title" style="margin-bottom:0.35rem;">Şifre Sıfırlama</h2>
-      <p class="muted" style="margin:0 0 0.9rem;">
-        Kullanıcı adınızı veya kayıtlı e-posta adresinizi yazın; şifrenizi sıfırlamanız için e-posta gönderelim.
+      <p class="muted" style="margin:0 0 0.85rem;">
+        E-posta beklemeden kimliğinizi <strong>Ad, Soyad ve Doğum Tarihi</strong> ile doğrulayıp anında yeni şifre belirleyebilirsiniz.
       </p>
       <div class="form-group">
-        <label class="form-label" for="forgot-identifier">Kullanıcı Adı veya E-posta</label>
-        <input id="forgot-identifier" class="input" type="text" autocomplete="username" placeholder="ör. ayseyilmaz veya ayse@ornek.com" required />
+        <label class="form-label" for="vr-email">Kayıtlı E-posta Adresi *</label>
+        <input id="vr-email" class="input" type="email" autocomplete="email" placeholder="ornek@posta.com" required />
+      </div>
+      <div class="grid-2" style="gap:0.6rem;">
+        <div class="form-group">
+          <label class="form-label" for="vr-first">Adı *</label>
+          <input id="vr-first" class="input" type="text" placeholder="Kayıtlı adınız" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="vr-last">Soyadı *</label>
+          <input id="vr-last" class="input" type="text" placeholder="Kayıtlı soyadınız" required />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="vr-birth">Doğum Tarihi *</label>
+        <input id="vr-birth" class="input" type="date" required />
+      </div>
+      <div class="grid-2" style="gap:0.6rem;">
+        <div class="form-group">
+          <label class="form-label" for="vr-new-pw">Yeni Şifre *</label>
+          <input id="vr-new-pw" class="input" type="password" placeholder="En az 6 karakter" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="vr-new-pw2">Yeni Şifre Tekrarı *</label>
+          <input id="vr-new-pw2" class="input" type="password" placeholder="Şifreyi tekrarlayın" required />
+        </div>
       </div>
       <p id="auth-error" style="color:var(--danger); font-size:0.86rem; font-weight:600; min-height:1.1rem; margin:0.2rem 0;"></p>
-      <p id="auth-success" style="color:var(--success); font-size:0.86rem; font-weight:600; min-height:1.1rem; margin:0.2rem 0 0.65rem;"></p>
-      <button id="forgot-submit" type="submit" class="btn btn-primary" style="width:100%;">Sıfırlama Bağlantısı Gönder</button>
-      <button type="button" id="btn-back-to-login" class="btn btn-outline" style="width:100%; margin-top:0.55rem;">← Giriş Ekranına Dön</button>
+      <p id="auth-success" style="color:var(--success); font-size:0.86rem; font-weight:600; min-height:1.1rem; margin:0.2rem 0 0.6rem;"></p>
+      <button id="verify-reset-submit" type="submit" class="btn btn-primary" style="width:100%;">Doğrula ve Yeni Şifreyi Kaydet</button>
+      <button type="button" id="email-forgot-btn" class="btn btn-outline btn-sm" style="width:100%; margin-top:0.5rem;">Alternatif: E-posta ile Bağlantı Gönder</button>
+      <button type="button" id="btn-back-to-login" class="btn btn-outline btn-sm" style="width:100%; margin-top:0.5rem;">← Giriş Ekranına Dön</button>
     </form>
   `;
 }
@@ -264,21 +312,21 @@ function renderRegisterForm() {
         </div>
       </div>
       <div class="form-group">
-        <label class="form-label" for="reg-username">Kullanıcı Adı *</label>
-        <input id="reg-username" class="input" type="text" required placeholder="En az 3 karakter (ör. elif_kara)" />
+        <label class="form-label" for="reg-email">E-posta Adresi *</label>
+        <input id="reg-email" class="input" type="email" autocomplete="email" required placeholder="ornek@posta.com" />
       </div>
       <div class="form-group">
-        <label class="form-label" for="reg-email">E-posta Adresi *</label>
-        <input id="reg-email" class="input" type="email" required placeholder="ornek@posta.com" />
+        <label class="form-label" for="reg-birth">Doğum Tarihi * <span class="muted">(Şifre kurtarma için)</span></label>
+        <input id="reg-birth" class="input" type="date" required />
       </div>
       <div class="grid-2" style="gap:0.65rem;">
         <div class="form-group">
           <label class="form-label" for="reg-password">Şifre *</label>
-          <input id="reg-password" class="input" type="password" required placeholder="En az 6 karakter" />
+          <input id="reg-password" class="input" type="password" autocomplete="new-password" required placeholder="En az 6 karakter" />
         </div>
         <div class="form-group">
           <label class="form-label" for="reg-password-confirm">Şifre Tekrarı *</label>
-          <input id="reg-password-confirm" class="input" type="password" required placeholder="Şifreyi tekrarlayın" />
+          <input id="reg-password-confirm" class="input" type="password" autocomplete="new-password" required placeholder="Şifreyi tekrarlayın" />
         </div>
       </div>
       <div class="form-group">

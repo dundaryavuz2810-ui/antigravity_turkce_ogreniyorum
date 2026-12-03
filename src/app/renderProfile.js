@@ -27,7 +27,7 @@ export function renderProfile() {
         ${renderAvatarHtml(user, 'lg')}
         <div>
           <h2 class="section-title" style="margin:0;">${escapeHtml(fullName)}</h2>
-          <div class="muted">@${escapeHtml(user.username)} · ${escapeHtml(user.email)}</div>
+          <div class="muted">${escapeHtml(user.email)}${user.birthDate ? ` · Doğum Tarihi: ${escapeHtml(user.birthDate)}` : ''}</div>
           <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-top:0.45rem;">
             <span class="badge badge-primary">Seviye: ${escapeHtml(progress.currentLevel)}</span>
             <span class="badge badge-accent">Önerilen Düzey: ${escapeHtml(assessment.recommendedLevel)}</span>
@@ -71,6 +71,10 @@ export function renderProfile() {
               <label class="form-label" for="prof-last">Soyadı</label>
               <input id="prof-last" class="input" type="text" value="${escapeHtml(user.lastName)}" required />
             </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prof-birth">Doğum Tarihi <span class="muted">(Şifre kurtarma için)</span></label>
+            <input id="prof-birth" class="input" type="date" value="${escapeHtml(user.birthDate || '')}" />
           </div>
           <div class="form-group">
             <label class="form-label" for="prof-avatar-input">Yeni Profil Fotoğrafı (PNG/JPG/WebP, max 2 MB)</label>
@@ -189,6 +193,7 @@ export function bindProfileEvents(onRefresh) {
       const updated = await updateStudentProfile(appState.user.id, {
         firstName: document.getElementById('prof-first').value,
         lastName: document.getElementById('prof-last').value,
+        birthDate: document.getElementById('prof-birth')?.value,
         avatarDataUrl
       });
       appState.user = updated;
@@ -231,7 +236,8 @@ export function bindProfileEvents(onRefresh) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `turkce_ogreniyorum_${appState.user.username}.json`;
+    const safeName = String(appState.user.email || 'ogrenci').replace(/[^a-zA-Z0-9._-]/g, '_');
+    a.download = `turkce_ogreniyorum_${safeName}.json`;
     a.click();
     URL.revokeObjectURL(url);
   });

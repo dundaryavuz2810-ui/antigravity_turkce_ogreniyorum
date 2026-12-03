@@ -246,7 +246,6 @@ export function exportAccountBackup(userProfile, progress) {
       profile: {
         firstName: userProfile.firstName,
         lastName: userProfile.lastName,
-        username: userProfile.username,
         email: userProfile.email
       },
       progress

@@ -58,11 +58,20 @@ export async function ensureSchema() {
         last_name text NOT NULL,
         username text NOT NULL UNIQUE,
         email text NOT NULL UNIQUE,
+        birth_date text,
         avatar_url text,
         preferred_level text NOT NULL DEFAULT 'B1',
+        reset_attempts integer NOT NULL DEFAULT 0,
+        reset_locked_until timestamptz,
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now()
       );
+    `);
+    await db.query(`
+      ALTER TABLE public.profiles
+      ADD COLUMN IF NOT EXISTS birth_date text,
+      ADD COLUMN IF NOT EXISTS reset_attempts integer NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS reset_locked_until timestamptz;
     `);
     await db.query(`
       CREATE TABLE IF NOT EXISTS public.student_progress (
